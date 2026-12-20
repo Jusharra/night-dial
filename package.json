@@ -5,7 +5,8 @@
   "scripts": {
     "test": "python -m unittest",
     "build": "astro build",
-    "start": "python studio.py"
+    "start": "python studio.py",
+    "build:listener": "astro build --config astro.listener.mjs"
   },
   "keywords": [],
   "author": "",

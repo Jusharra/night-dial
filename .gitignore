@@ -10,3 +10,5 @@ public/media/
 *.log
 public/sol.png
 public/owner.js
+listener-dist/
+listener/assets/
