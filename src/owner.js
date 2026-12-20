@@ -48,6 +48,7 @@ function openTab(k,row){
  for(const v of options)n.add(Array.isArray(v)?new Option(v[1],v[0]):new Option(v,v))
  }else if(typeof type==='string'&&type!=='notes'){n.type=type;if(type==='number'){n.step='.01';n.min=0}}
  n.required=type===1||['Release','AmountUSD','Start','Expiry'].includes(key)&&['Distribution','Licenses','Income'].includes(k)&&!(k==='Income'&&key==='Release')
+ if(n.required)label.firstChild.textContent+=' *'
  if(row)n.value=row.data[key]||''
  }
  if(k==='Production'){

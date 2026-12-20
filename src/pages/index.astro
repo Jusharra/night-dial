@@ -1,37 +1,38 @@
 ---
-const artists=[['Sol Vale','Last Train','Deep house'],['Moss Reed','Window Seat','Jazz beats'],['Ivy Relay','Shift Change','Broken beats'],['Oren Clay','Long Table','Percussive soul'],['Nia Prism','First Light','Synth funk']]
+const artists=[['Sol Vale','After Hours','Deep house'],['Moss Reed','Window Seat','Jazz beats'],['Ivy Relay','Shift Change','Broken beats'],['Oren Clay','Long Table','Percussive soul'],['Nia Prism','First Light','Synth funk']]
 ---
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/><title>Night Dial — After-Hours Radio</title></head>
 <body>
 <header><b>◉ NIGHT DIAL</b><nav><a href="#residents">Residents</a><a href="#rooms">Venues</a></nav><small>● &nbsp; RADIO 001</small></header>
 <main><canvas aria-hidden="true"></canvas>
 <section><small>01 / 05　 •　 SOL VALE　 /　 120 BPM</small>
-<h1>Last<br/>Train<span>.</span></h1><p>Deep house for the ride home.</p>
-<button id="play">▶　Play set</button> <button id="watch">Watch film ↗</button>
+<h1>After<br/>Hours<span>.</span></h1><p>Deep house for the ride home.</p>
+<button id="play">▶　Play set</button> <button id="watch">Last Train promo ↗</button>
 </section>
-<div class="bar"><time>00:00</time><input aria-label="Seek" type="range" min="0" max="128" value="0"/><time>02:08</time></div>
+<div class="bar"><time>00:00</time><input aria-label="Seek" type="range" min="0" max="3600" value="0"/><time>60:00</time></div>
 </main>
 <article id="residents"><small>THE RESIDENTS　 /　 VIRTUAL DJ SERIES</small>
 <h2>Five DJs, one dial<span>.</span></h2>
 {artists.map(([name,show,genre],i)=><div class="line"><small>0{i+1}</small><b>{name}</b><em>{show}</em><span>{genre}</span>{i?<small>IN DEVELOPMENT</small>:<a href="#">Listen ↑</a>}</div>)}
 </article>
 <article id="rooms"><small>FOR VENUES</small><h2>Give the room a sound.</h2><p>Preview Last Train for your café, gallery or listening lounge. Commercial playback requires a separate agreement.</p><a href="/media/teaser.mp4">Watch the 16-second cut ↗</a></article>
-<dialog><button id="close">Close ×</button><video controls playsinline preload="metadata" src="/media/last-train.mp4"></video></dialog>
+<audio src="/media/after-hours.mp3" preload="none"></audio><dialog><button id="close">Close ×</button><video controls playsinline preload="metadata" src="/media/last-train.mp4"></video></dialog>
 <script>
 import * as THREE from 'three'
 import {gsap} from 'gsap'
-const video=document.querySelector('video')!, play=document.querySelector('#play')!, dialog=document.querySelector('dialog')!, seek=document.querySelector('input')!
+const promo=document.querySelector('video')!,video=document.querySelector('audio')!, play=document.querySelector('#play')!, dialog=document.querySelector('dialog')!, seek=document.querySelector('input')!
 play.addEventListener('click',()=>video.paused?video.play():video.pause())
 video.onplay=()=>play.textContent='Ⅱ　Pause set'
 video.onpause=()=>play.textContent='▶　Play set'
 video.ontimeupdate=()=>{
  const t=Math.floor(video.currentTime)
  seek.value=String(t)
- document.querySelector('time')!.textContent='0'+Math.floor(t/60)+':'+String(t%60).padStart(2,'0')
+ document.querySelector('time')!.textContent=String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')
 }
 seek.oninput=()=>video.currentTime=Number(seek.value)
-document.querySelector('#watch')!.addEventListener('click',()=>{dialog.showModal();video.play()})
-document.querySelector('#close')!.addEventListener('click',()=>dialog.close())
+document.querySelector('#watch')!.addEventListener('click',()=>{video.pause();dialog.showModal();promo.play()})
+document.querySelector('#close')!.addEventListener('click',()=>{promo.pause();dialog.close()})
+dialog.addEventListener('close',()=>promo.pause())
 if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
  gsap.from('section>*',{opacity:0,y:24,duration:.85,stagger:.1})
  const canvas=document.querySelector('canvas')!

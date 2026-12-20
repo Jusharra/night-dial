@@ -14,7 +14,18 @@ const editor = local.slice(local.indexOf('<output'),local.indexOf('<script'))
 <style is:inline set:html={css}></style>
 </head>
 <body>
-<header><b>◉ NIGHT DIAL　 /　 OWNER</b><a href="/">Listener site ↗</a></header>
+<header><b>◉ NIGHT DIAL　 /　 STUDIO</b><a href="/">Listener site ↗</a></header>
+<div id="demo" hidden>
+<small>PUBLIC DEMO　 /　 BROWSER ONLY</small>
+<p>Try the studio with sample data. Drafts and files stay on this device. Avoid sensitive information. Clearing browser data removes them.</p>
+<button id="backup">Export records ↓</button>
+</div>
+<a class="hero" href="/studio/"><small>PRODUCTION　 /　 SOL VALE</small><strong>Movement library ↗</strong>36 shots　 ·　 12 settings　 ·　 60-minute rehearsal</a>
+<style is:global>
+.hero{display:grid;gap:12px;background:linear-gradient(90deg,#16201eef,transparent),url(/sol.png) 74% 40%/cover;padding:4vw;color:white;text-decoration:none;border-radius:16px;margin:22px 0}
+.hero strong{font-size:clamp(26px,4vw,60px);letter-spacing:-.06em}
+#demo{padding-top:20px}#demo p{max-width:650px;color:#cecec6}#demo button{font-size:14px}
+</style>
 <form id="login" onsubmit="return false">
 <h2>Open the studio</h2>
 <label>Owner email<input required type="email" autocomplete="email" /></label>
@@ -24,6 +35,7 @@ const editor = local.slice(local.indexOf('<output'),local.indexOf('<script'))
 <Fragment set:html={editor} />
 <script>
 import { createClient } from '@supabase/supabase-js'
+import { preview,backup } from '../preview.js'
 import { mount } from '../owner.js'
 const url = import.meta.env.PUBLIC_SUPABASE_URL
 const key = import.meta.env.PUBLIC_SUPABASE_PUBLISHABLE_KEY
@@ -86,6 +98,12 @@ if (url && key?.startsWith('sb_publishable_')) {
   document.querySelector('#setup')!.textContent='Open your email link in this browser.'
   document.querySelector<HTMLButtonElement>('#login button')!.disabled=false
   mount(api,true)
+}else{
+  document.getElementById('demo')!.hidden=false
+  document.getElementById('logout')!.hidden=true
+  document.getElementById('login')!.hidden=true
+  document.getElementById('backup')!.onclick=backup
+  mount(preview,true)
 }
 </script>
 </body></html>

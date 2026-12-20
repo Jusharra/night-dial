@@ -1,0 +1,105 @@
+---
+import {angles,rooms,moves} from '../shots.js'
+---
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/><meta name="robots" content="noindex"/><title>Night Dial • Production studio</title></head>
+<body>
+<header><a href="/">◉ NIGHT DIAL</a><a href="/admin/">Studio records ↗</a></header>
+<small>PRODUCTION　 /　 SOL VALE　 /　 120 BPM</small>
+<h1>Movement library<span>.</span></h1>
+<p>Public rehearsal • Drafts stay in this browser. The 3D model previews blocking and timing. Export shot directions for the final cinematic shoot.</p>
+<div class="layout">
+<main>
+<div class="stage"><canvas aria-label="Animated DJ rehearsal"></canvas><b id="stamp"></b><span id="badge">3D REHEARSAL</span></div>
+<section>
+<div class="row"><button id="run">Play motion</button><button id="sync">Rehearse set</button><output id="mode">8-second shot</output></div>
+<audio controls preload="metadata" src="/media/after-hours.mp3"></audio>
+<div class="row"><small>AFTER HOURS　 /　 60:00</small><label><input type="checkbox" id="follow"/> Follow edit</label></div>
+<div id="chapters"></div>
+</section>
+</main>
+<aside>
+<div class="row"><small id="number">SHOT 01</small><button id="next">Next shot →</button></div>
+<label>Setting<select id="room">{rooms.map(r=><option>{r[0]}</option>)}</select></label>
+<label>Camera<select id="angle">{angles.map(a=><option>{a}</option>)}</select></label>
+<label>Performance<select id="move">{moves.map(m=><option>{m}</option>)}</select></label>
+<label>Direction<textarea id="notes" maxlength="400" placeholder="Add a cue or expression"></textarea></label>
+<details><summary>Image-to-video prompt</summary><p id="prompt"></p><a href="/sol.png" download>Download Sol’s reference portrait</a></details>
+<div class="row"><button id="copy">Copy prompt</button><button id="export">Export edit ↓</button></div>
+<output id="message" aria-live="polite"></output>
+</aside>
+</div>
+<div class="row"><h2>Shot bank</h2><small>36 TAKES　 /　 450 CUTS</small></div>
+<div id="bank"></div>
+<script>
+import {library,timeline,clock,prompt,angles,rooms,moves} from '../shots.js'
+import {createStage} from '../rehearsal.js'
+const $=(s:string)=>document.getElementById(s) as any
+const audio=document.querySelector('audio')!,canvas=document.querySelector('canvas')!
+const key='nd:sol:v1',shots=JSON.parse(localStorage.getItem(key)||'null')||library()
+let index=0,playing=false,time=0,last=performance.now()
+let frame:any
+try{frame=createStage(canvas)}catch{$('badge').textContent='3D unavailable • Enable WebGL'}
+function update(){
+ const s=shots[index]
+ $('stamp').textContent=rooms[s.room][0]+'  /  '+angles[s.angle]
+ $('prompt').textContent=prompt(s)
+ const tile=$('bank').children[index]
+ tile.textContent=String(index+1).padStart(2,'0')+'   '+rooms[s.room][0]+' · '+moves[s.move]
+ frame?.(s,time)
+}
+function select(i:number){
+ index=i;time=0
+ for(const k of ['room','angle','move'])$(k).selectedIndex=shots[i][k]
+ $('notes').value=shots[i].notes
+ $('number').textContent='SHOT '+String(i+1).padStart(2,'0')+' / 36'
+ Array.from($('bank').children).forEach((b:any,j)=>b.classList.toggle('active',i===j))
+ update()
+}
+function manual(){
+ $('follow').checked=false
+ $('mode').textContent='8-second shot'
+ $('message').textContent=''
+}
+shots.forEach((s:any,i:number)=>{
+ const b=document.createElement('button');b.onclick=()=>{manual();select(i)}
+ $('bank').append(b);index=i;update()
+})
+select(0)
+for(const k of ['room','angle','move','notes'])$(k).oninput=()=>{
+ manual();shots[index][k]=k==='notes'?$(k).value:$(k).selectedIndex
+ update();localStorage.setItem(key,JSON.stringify(shots));$('message').textContent='Saved in this browser'
+}
+$('next').onclick=()=>{manual();select((index+1)%shots.length)}
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(prompt(shots[index]));$('message').textContent='Prompt copied'}catch{$('message').textContent='Select the text in Image-to-video prompt.'}}
+$('export').onclick=()=>{
+ const file={title:'After Hours',bpm:120,seconds:3600,shots:shots.map((s:any,i:number)=>({id:i+1,...s,prompt:prompt(s)})),cuts:timeline(shots)}
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)],{type:'application/json'}));a.download='sol-vale-edit.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+const cuts=timeline(shots)
+function animate(now:number){
+ const sync=$('follow').checked
+ if(sync){
+   const i=Math.min(449,Math.floor(audio.currentTime/8)),shot=cuts[i].shot-1
+   if(shot!==index)select(shot)
+   time=audio.currentTime%8
+   $('mode').textContent='Cut '+(i+1)+' • '+clock(audio.currentTime)
+ }
+ else if(playing)time=(time+(now-last)/1000)%8
+ if((sync&&!audio.paused)||(!sync&&playing))frame?.(shots[index],time)
+ last=now;requestAnimationFrame(animate)
+}
+$('run').onclick=()=>{manual();playing=!playing;$('run').textContent=playing?'Pause motion':'Play motion'}
+function follow(){playing=false;$('run').textContent='Play motion';$('follow').checked=true}
+$('sync').onclick=()=>{follow();audio.play()}
+$('follow').onchange=()=>$('follow').checked?follow():manual()
+for(let i=0;i<12;i++){
+ const b=document.createElement('button');b.textContent=clock(i*300)
+ b.onclick=()=>{follow();audio.currentTime=i*300;audio.play()}
+ $('chapters').append(b)
+}
+new ResizeObserver(update).observe(canvas)
+requestAnimationFrame(animate)
+</script>
+<style is:global>
+*{box-sizing:border-box}body{margin:auto;max-width:1460px;padding:0 5vw 80px;background:#0c100f;color:#fff5df;font:16px Arial}header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{padding:24px 0;border-bottom:1px solid #ffffff24;margin-bottom:44px}a{color:inherit;text-underline-offset:5px}header a:first-child{font-size:21px;font-weight:900;text-decoration:none;letter-spacing:-1px}small,output,#badge,#stamp{font:12px monospace;color:#ffac6d;letter-spacing:.06em}h1,h2{font-size:clamp(40px,6vw,86px);letter-spacing:-.065em;margin:12px 0}h2{font-size:36px;margin:42px 0 20px}span{color:#ff9147}p{color:#bebfb6;line-height:1.55;max-width:780px;margin:12px 0 25px}.layout{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(305px,1fr);gap:18px}aside,section{padding:22px;background:#18201e;border-radius:12px}section{border-radius:0 0 12px 12px}.stage{position:relative;background:#211b23;border-radius:12px 12px 0 0;overflow:hidden}canvas{width:100%;aspect-ratio:16/9;display:block}#badge,#stamp{position:absolute;background:#111c;left:14px;top:14px;padding:7px;color:#fff}#stamp{top:auto;bottom:12px}button,input,select,textarea{background:#101514;color:inherit;font:inherit;border:1px solid #48554b;border-radius:7px;padding:11px;cursor:pointer}label,summary{color:#cdd0c9;font-size:14px}aside label{display:block;margin:15px 0}summary{cursor:pointer}details{margin-bottom:22px}select,textarea,audio{width:100%;display:block;margin:6px 0;color:#fff}audio{margin:16px 0}#sync,#export,button:hover,.active{background:#ff9952;color:#13110f}#bank,#chapters{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}#bank button{text-align:left;font-size:14px}#chapters{grid-template-columns:repeat(6,1fr);margin-top:12px}#chapters button{font:12px monospace;padding:6px}#message{display:block;margin-top:14px}@media(max-width:850px){.layout,#bank{grid-template-columns:1fr}#chapters{grid-template-columns:repeat(4,1fr)}canvas{aspect-ratio:1.28}}
+</style></body></html>

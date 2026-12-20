@@ -23,3 +23,9 @@ Provision only in an empty dedicated Night Dial project. Apply supabase/migratio
 Test as the designated owner and a different account. Confirm only the owner sees records, can save edits and can list and download private files. Run Supabase security advisors before launch. The bucket has a 49 MB client upload limit for short assets. Full-length master delivery and hosted production jobs remain separate work.
 
 Run node test-cloud.mjs for an isolated PostgreSQL migration and authorization regression test. The fixtures simulate auth and storage schemas. This test never connects to a hosted Supabase project.
+
+## Database-free rehearsal
+
+With no Supabase settings, /admin/ shows public sample records and saves edits in browser storage. Uploaded media stays in IndexedDB. Export records downloads JSON only. These records do not sync into Supabase or the Python console. Avoid real personal, financial or sensitive information in demo mode. The public /studio/ route rehearses camera angles and gestures with a stylized Three.js character. It saves direction locally and exports a shot list and a 450-cut timeline, not rendered footage.
+
+Run .\.venv\Scripts\python session.py to regenerate the one-hour After Hours soundtrack before building. The 12 sections use 150 bars each at 120 BPM. The first audio master is tracked in Git. No external samples or paid generation are involved.
