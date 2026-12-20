@@ -2,6 +2,7 @@
 import json, os, re, secrets, sqlite3, subprocess, threading, time, uuid
 from datetime import datetime, timezone
 from pathlib import Path
+import sol_take
 from urllib.request import Request, urlopen
 from flask import Flask, request, abort, send_from_directory, session, send_file
 from dotenv import load_dotenv
@@ -51,6 +52,8 @@ def insert(c,kind,data):
 
 @app.before_request
 def protect():
+    if not session.get("owner") and request.path not in ("/admin","/admin/","/api/login"):
+        abort(401)
     if request.path.startswith("/api/"):
         if request.method=="POST" and request.headers.get("X-Studio")!="owner":
             abort(403)
@@ -62,8 +65,7 @@ def protect():
 def headers(response):
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["X-Frame-Options"]="DENY"
-    if request.path.startswith("/api/"):
-        response.headers["Cache-Control"]="no-store"
+    response.headers["Cache-Control"]="no-store"
     return response
 
 
@@ -252,19 +254,72 @@ def work():
             c.execute("UPDATE jobs SET state=?,result=? WHERE id=? AND state='Running'",(status,result,i))
 
 
+take_lock=threading.Lock()
+
+
+@app.get("/take")
+def take():
+    return send_file("take.html")
+
+
+@app.get("/api/take/cue")
+def take_cue():
+    if not sol_take.CUE.exists():
+        sol_take.cue()
+    return send_file(sol_take.CUE)
+
+
+@app.get("/api/take/video")
+def take_video():
+    if not sol_take.VIDEO.exists():
+        abort(404)
+    return send_file(sol_take.VIDEO)
+
+
+@app.post("/api/take/<action>")
+def take_action(action):
+    with take_lock:
+        try:
+            if action=="submit" and request.data==b"ONE TAKE":
+                sol_take.submit()
+            elif action=="finish" and not sol_take.VIDEO.exists() and not sol_take.JOB.exists():
+                raw=request.get_data()
+                if raw[4:8]!=b'ftyp':
+                    abort(400)
+                sol_take.DIR.mkdir(parents=True,exist_ok=True)
+                path=sol_take.DIR/"import.mp4"
+                path.write_bytes(raw)
+                sol_take.finish(path)
+            elif action!="status":
+                abort(409)
+            status=sol_take.check_take()
+            return dict(status=status,prompt=sol_take.PROMPT,canOrder=status=="Waiting for approval")
+        except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+            abort(422)
+
+
 @app.get("/owner.js")
 def owner_ui():
     return send_file("src/owner.js")
 
 
 @app.get("/admin")
+@app.get("/admin/")
 def admin():
-    return send_file("admin.html")
+    return send_file("admin.html" if session.get("owner") else "login.html")
+
+
+@app.get("/studio")
+@app.get("/studio/")
+def rehearsal():
+    return send_from_directory("dist", "studio/index.html")
 
 
 @app.get("/")
 @app.get("/<path:path>")
 def site(path="index.html"):
+    if path != "index.html" and not re.fullmatch(r"(?:_astro|media)/[a-zA-Z0-9_.-]+|sol[.]png",path):
+        abort(404)
     return send_from_directory("dist",path)
 
 

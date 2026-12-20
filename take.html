@@ -1,0 +1,44 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sol Vale • Take 01</title>
+<style>
+body{max-width:940px;margin:4vw auto;padding:0 5vw;font:16px/1.55 Arial;background:#0c100f;color:#fff3db}a,small,output{color:#ffa467}h1{font-size:clamp(38px,6vw,80px);line-height:1;letter-spacing:-.06em;margin:20px 0}video,img,audio{width:100%;border-radius:10px;margin:12px 0}button,input{font:inherit;padding:12px;background:#19221f;color:inherit;border:1px solid #53625a;border-radius:8px;cursor:pointer;max-width:90%}button:hover{background:#ff9147;color:#111}output{display:block;margin:16px 0}details{padding:14px 0}summary{cursor:pointer}
+</style>
+<a href="/admin">← Studio</a><h1>Sol Vale / Take 01</h1>
+<small>LOFT　 ·　 8 SECONDS　 ·　 120 BPM　 ·　 FOUR BARS</small>
+<img src="/sol.png" alt="Original Sol Vale reference" id="still">
+<video id="review" controls playsinline loop hidden></video>
+<p>Find the dial　 /　 Turn clockwise　 /　 Ease back　 /　 Settle into the groove</p>
+<audio controls loop src="/api/take/cue"></audio>
+<output id="status" role="status"></output>
+<button hidden id="order">Generate one take • paid</button> <button id="refresh">Check take</button>
+<details><summary>Reference and shot directions</summary>
+<p id="prompt"></p><a download href="/sol.png">Original portrait</a>　<a download href="/api/take/cue">Download four bars</a></details>
+<details><summary>Finish a generated clip from another tool</summary>
+<p>Choose an 8-second MP4. Night Dial will replace its sound with the four-bar cue and save a private 24 fps review copy.</p>
+<input type="file" id="take" accept="video/mp4"><button id="finish">Sync audio</button></details>
+<script>
+const $=id=>document.getElementById(id)
+async function run(action,body){
+ for(const b of document.querySelectorAll('button'))b.disabled=true
+ $('status').textContent='Checking take…'
+ try{
+ const r=await fetch('/api/take/'+action,{method:'POST',headers:{'X-Studio':'owner'},body})
+ if(!r.ok)throw Error('Check the clip, provider account or request history. No automatic retry.')
+ const d=await r.json()
+ $('status').textContent=d.status
+ $('prompt').textContent=d.prompt
+ $('order').hidden=!d.canOrder
+ if(d.status==='Ready'){
+ $('still').hidden=true
+ $('review').hidden=false
+ $('review').src='/api/take/video'
+ $('finish').hidden=true
+ }
+ }catch(e){$('status').textContent=e.message}
+ finally{for(const b of document.querySelectorAll('button'))b.disabled=false}
+}
+$('order').onclick=()=>{if(confirm('Charge your fal account for one 8-second silent 1080p Veo Fast generation? Check current pricing first.'))run('submit','ONE TAKE')}
+$('finish').onclick=()=>{const file=$('take').files[0];if(file)run('finish',file)}
+$('refresh').onclick=()=>run('status')
+run('status')
+</script></html>

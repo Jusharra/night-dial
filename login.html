@@ -1,0 +1,16 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Night Dial • Owner studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:4vw;max-width:1350px;background:#101514;color:#fdf1db;font:16px/1.5 Arial}header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}nav{justify-content:start;margin:25px 0}h1{font-size:clamp(36px,5vw,76px);letter-spacing:-.06em;margin:0}b,a,small,output{color:#ffa35b}small,b{letter-spacing:.08em}button,input,select,textarea{font:inherit;color:inherit;background:#101514;border:1px solid #46514a;padding:10px;border-radius:7px;max-width:100%}button{cursor:pointer}button:hover,.on,button[type=submit]{background:#ff934b;color:#111}input,select,textarea{width:100%}label{display:block;margin:10px 0;color:#ded7c8;font-size:14px}.grid{display:grid;grid-template-columns:minmax(290px,1fr) minmax(0,1.6fr);gap:24px}form,.card{background:#1b2321;border-radius:12px;padding:20px;margin-bottom:14px;overflow-wrap:anywhere}form{align-self:start}p{white-space:pre-wrap}output{display:block;margin-bottom:14px}#login{max-width:420px;margin:12vh auto}#login input{margin:15px 0}@media(max-width:750px){.grid{display:block}}[hidden]{display:none}
+</style>
+<header><b>◉ NIGHT DIAL　 /　 OWNER</b><a href="/">Listener site ↗</a></header>
+<form id="login"><h2>Open the studio</h2>Use the key in private/owner-key.txt on this computer.<input required type=password aria-label="Owner key"><button type=submit>Sign in</button></form>
+<output role=status></output>
+<script>
+document.querySelector("form").onsubmit=async event=>{
+ event.preventDefault()
+ const response=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Studio':'owner'},body:JSON.stringify({key:document.querySelector('input').value.trim()})})
+ if(response.ok)location.replace('/admin')
+ else document.querySelector('output').textContent="Check the current owner key."
+}
+</script></html>

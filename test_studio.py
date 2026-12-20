@@ -18,6 +18,18 @@ class StudioTest(unittest.TestCase):
     def post(self,path,x):
         return self.client.post("/api/"+path,json=x,headers={"X-Studio":"owner"}).status_code
 
+    def test_owner_only(self):
+        guest=s.app.test_client()
+        for path in ["/take","/api/take/cue","/api/take/video","/studio", "/studio/", "/studio/index.html", "/admin/index.html", "/owner.js", "/_astro/studio.js"]:
+            self.assertEqual(guest.get(path).status_code,401)
+        with guest.get("/admin") as response:
+            self.assertNotIn(b"Movement studio",response.data)
+        with self.client.get("/admin") as response:
+            self.assertIn(b"Movement studio",response.data)
+        self.assertEqual(self.client.get("/admin/index.html").status_code,404)
+        self.assertEqual(self.post("logout",{}),200)
+        self.assertEqual(self.client.get("/studio/").status_code,401)
+
     def test_revision(self):
         row=self.client.get("/api/state").json["records"][0]
         row["data"]["Name"]="Alternate"
