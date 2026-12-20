@@ -1,0 +1,11 @@
+renders/
+__pycache__/
+.venv/
+node_modules/
+dist/
+.astro/
+.env*
+private/
+public/media/
+*.log
+public/sol.png

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Dial • Last Train</title>
+<style>
+body{background:#0b100f;color:#fff6e6;font:16px Arial;margin:0 auto;width:min(94%,1050px)}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:22px 0}
+header{justify-content:space-between;font:bold 13px monospace;letter-spacing:.18em}
+strong,a{color:#ff9956}video{width:100%;display:block;background:black;aspect-ratio:16/9}
+button{background:#18211e;color:inherit;border:1px solid #46534e;padding:12px;cursor:pointer;border-radius:5px}
+button:hover,button:focus-visible{border-color:#ff9956}footer{border-top:1px solid #34413d;font-size:14px}
+label{margin-left:auto}input{accent-color:#ff9956}
+</style>
+<header><strong>NIGHT / DIAL</strong>VIRTUAL RADIO &nbsp; 001</header>
+<video controls playsinline preload="metadata" poster="renders/last-train.jpg" src="renders/last-train.mp4" aria-label="Last Train by DJ Sol Vale. Instrumental deep house."></video>
+<nav aria-label="Jump to section">
+<button data-time="0">00:00 &nbsp; Arrival</button>
+<button data-time="16">00:16 &nbsp; Bells</button>
+<button data-time="64">01:04 &nbsp; Break</button>
+<button data-time="80">01:20 &nbsp; Return</button>
+<label><input type="checkbox"> Repeat set</label>
+</nav>
+<footer>Sol Vale &nbsp; / &nbsp; 120 BPM &nbsp; · &nbsp; <a href="renders/teaser.mp4">Vertical teaser</a>
+<a href="renders/mix.wav" download>Download WAV</a></footer>
+<script>
+const player = document.querySelector('video')
+for (const button of document.querySelectorAll('button')) {
+  button.onclick = () => {
+    player.currentTime = Number(button.dataset.time)
+    player.play()
+  }
+}
+document.querySelector('input').onchange = event => player.loop = event.target.checked
+</script>
+</html>

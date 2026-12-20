@@ -1,0 +1,58 @@
+---
+const artists=[['Sol Vale','Last Train','Deep house'],['Moss Reed','Window Seat','Jazz beats'],['Ivy Relay','Shift Change','Broken beats'],['Oren Clay','Long Table','Percussive soul'],['Nia Prism','First Light','Synth funk']]
+---
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/><title>Night Dial — Independent Black Radio</title></head>
+<body>
+<header><b>◉ NIGHT DIAL</b><nav><a href="#residents">Residents</a><a href="#rooms">Venues</a></nav><small>● &nbsp; RADIO 001</small></header>
+<main><canvas aria-hidden="true"></canvas>
+<section><small>01 / 05　 •　 SOL VALE　 /　 120 BPM</small>
+<h1>Last<br/>Train<span>.</span></h1><p>Deep house for the ride home.</p>
+<button id="play">▶　Play set</button> <button id="watch">Watch film ↗</button>
+</section>
+<div class="bar"><time>00:00</time><input aria-label="Seek" type="range" min="0" max="128" value="0"/><time>02:08</time></div>
+</main>
+<article id="residents"><small>THE RESIDENTS　 /　 VIRTUAL DJ SERIES</small>
+<h2>I am the Black media now<span>.</span></h2>
+{artists.map(([name,show,genre],i)=><div class="line"><small>0{i+1}</small><b>{name}</b><em>{show}</em><span>{genre}</span>{i?<small>IN DEVELOPMENT</small>:<a href="#">Listen ↑</a>}</div>)}
+</article>
+<article id="rooms"><small>FOR VENUES</small><h2>Give the room a sound.</h2><p>Preview Last Train for your café, gallery or listening lounge. Commercial playback requires a separate agreement.</p><a href="/media/teaser.mp4">Watch the 16-second cut ↗</a></article>
+<dialog><button id="close">Close ×</button><video controls playsinline preload="metadata" src="/media/last-train.mp4"></video></dialog>
+<script>
+import * as THREE from 'three'
+import {gsap} from 'gsap'
+const video=document.querySelector('video')!, play=document.querySelector('#play')!, dialog=document.querySelector('dialog')!, seek=document.querySelector('input')!
+play.addEventListener('click',()=>video.paused?video.play():video.pause())
+video.onplay=()=>play.textContent='Ⅱ　Pause set'
+video.onpause=()=>play.textContent='▶　Play set'
+video.ontimeupdate=()=>{
+ const t=Math.floor(video.currentTime)
+ seek.value=String(t)
+ document.querySelector('time')!.textContent='0'+Math.floor(t/60)+':'+String(t%60).padStart(2,'0')
+}
+seek.oninput=()=>video.currentTime=Number(seek.value)
+document.querySelector('#watch')!.addEventListener('click',()=>{dialog.showModal();video.play()})
+document.querySelector('#close')!.addEventListener('click',()=>dialog.close())
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+ gsap.from('section>*',{opacity:0,y:24,duration:.85,stagger:.1})
+ const canvas=document.querySelector('canvas')!
+ if(canvas.getContext('webgl2')){
+ const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true})
+ const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(44,1,.1,50)
+ camera.position.z=6
+ const rings=new THREE.Group()
+ scene.add(rings)
+ for(let i=0;i<22;i++){
+ const ring=new THREE.Mesh(new THREE.TorusGeometry(1.6+i*.038,.004,5,150),new THREE.MeshBasicMaterial({color:0xff982e,transparent:true,opacity:.46-i*.018}))
+ ring.rotation.x=i*.035; rings.add(ring)
+ }
+ function resize(){renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);camera.aspect=canvas.clientWidth/canvas.clientHeight;camera.updateProjectionMatrix();rings.position.x=camera.aspect*1.02}
+ resize();window.addEventListener('resize',resize)
+ window.addEventListener('pointermove',e=>gsap.to(rings.rotation,{y:(e.clientX/innerWidth-.5)*1.2,x:(e.clientY/innerHeight-.5)*.7,overwrite:true}))
+ renderer.setAnimationLoop(t=>{rings.rotation.z=t*.00006;rings.scale.setScalar(video.paused?1:1+.022*Math.sin(video.currentTime*4*Math.PI));renderer.render(scene,camera)})
+ }
+}
+</script>
+<style is:global>
+*{box-sizing:border-box}html{background:#0c100f;color:#fff5df;font:16px Arial}body{margin:0}header,nav,.bar,.line{display:flex;align-items:center;justify-content:space-between;gap:2rem}header{padding:24px 6vw}header b{letter-spacing:-1px;font-size:22px}a{color:inherit;text-underline-offset:6px}nav a{text-decoration:none}small,time{font:12px monospace;letter-spacing:.11em;color:#ff934d}main{background:linear-gradient(90deg,#070e0dcc,transparent 72%),url(/sol.png) 70% center/cover;position:relative;min-height:82svh;display:flex;align-items:center}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}section,article{position:relative;padding:6vw}section{padding-bottom:110px}h1,h2{letter-spacing:-.08em;line-height:.85;margin:.18em 0;font-size:clamp(95px,12vw,190px)}span{color:#ff8236}p{font-size:19px;line-height:1.5;max-width:570px}button{border:1px solid #fff6;border-radius:40px;background:#0c100faa;color:inherit;font:bold 15px Arial;padding:16px 24px;cursor:pointer}#play,button:hover{background:#ff893c;color:#110e0a;border-color:transparent}.bar{position:absolute;bottom:28px;left:6%;width:88%;gap:1rem}input{flex:1;accent-color:#ff893c}h2{font-size:clamp(54px,7vw,120px);margin:.5em 0;line-height:.95}.line{border-top:1px solid #fff3;padding:25px 0;display:grid;grid-template-columns:5% 2fr 2fr 2fr 1fr}.line b{font-size:clamp(20px,3vw,50px);letter-spacing:-.05em}#rooms{background:#1b2522}dialog{background:#091311;color:white;border:none;width:min(98%,1120px)}dialog::backdrop{background:#000e}video{display:block;width:100%;max-height:74vh}
+@media(max-width:700px){header small,.line em,.line small:first-child{display:none}nav,header{gap:12px;font-size:14px}main{background:linear-gradient(0deg,#070e0d 4%,transparent 90%),url(/sol.png) 74% center/cover;align-items:end}section{padding-top:36vh}.line{grid-template-columns:1fr 1fr 1fr;gap:6px}small{font-size:10px}button{padding:14px 18px}article{padding:50px 6vw}}
+</style></body></html>

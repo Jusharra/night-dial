@@ -1,0 +1,19 @@
+{
+  "name": "night-dial",
+  "version": "1.0.0",
+  "description": "Standalone local production project. Copy this directory anywhere. No shared accounts, database, API keys, server or parent dependencies.",
+  "scripts": {
+    "test": "python -m unittest",
+    "build": "astro build",
+    "start": "python studio.py"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "astro": "6.3.8",
+    "gsap": "^3.15.1",
+    "three": "^0.187.0"
+  },
+  "private": true
+}
