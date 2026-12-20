@@ -252,6 +252,11 @@ def work():
             c.execute("UPDATE jobs SET state=?,result=? WHERE id=? AND state='Running'",(status,result,i))
 
 
+@app.get("/owner.js")
+def owner_ui():
+    return send_file("src/owner.js")
+
+
 @app.get("/admin")
 def admin():
     return send_file("admin.html")
