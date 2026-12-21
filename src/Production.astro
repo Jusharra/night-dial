@@ -1,0 +1,82 @@
+---
+import plan from './sol-plan.json'
+---
+<section id="library">
+<div class="row"><small>AFTER HOURS　 /　 SOL VALE</small><output id="progress">Reading private library…</output></div>
+<div class="work">
+<div>
+<div id="viewer" tabindex="-1">
+<img id="still" alt="Selected first frame" />
+<video id="result" playsinline controls loop hidden></video>
+<span id="kind"></span>
+</div>
+<div class="row actions">
+<button id="first">First frame</button><button id="watchShot">Play clip</button>
+<button id="rehearse">3D rehearsal ↓</button><a id="download" download>Save PNG</a>
+</div>
+<h3 id="shotTitle"></h3><p id="direction"></p>
+</div>
+<div class="controls">
+<div class="row"><small id="position"></small><button id="advance">Next →</button></div>
+<label>Motion instructions<textarea rows="6" maxlength="1800" id="instructions"></textarea></label>
+<div class="actions">
+<button id="savePrompt">Save edits</button><button id="copyShot">Copy prompt</button>
+<button id="mark">Approve first frame</button><button id="approve">Approve clip</button>
+<button id="revise">Return to draft</button>
+<button id="cancel">Cancel queued shot</button>
+<button id="check">Check existing job</button><button id="clear">Resolve provider issue</button>
+</div>
+<div id="generateArea">
+<button id="generate">Generate this shot</button>
+</div>
+<details id="manual"><summary>Free fal workflow or import</summary>
+<p>Save the PNG, copy the prompt, then attach both in <a href="https://fal.ai/agent?endpoint=minimax%2Fh3-max%2Fimage-to-video" target="_blank" rel="noopener noreferrer">fal Agent ↗</a>. Check the free allowance before you run. Choose H3 Max, eight seconds, 1080p. Import the resulting MP4 here.</p>
+<label>Import MP4 • 8 seconds or longer<input type="file" accept="video/mp4" id="importShot"/></label>
+<label id="replace">Replace opening frame • PNG<input type="file" accept="image/png" id="newFrame"/></label>
+</details>
+<output id="notice" role="status"></output>
+</div>
+</div>
+<details id="connection"><summary id="connectionTitle">Paid fal API</summary>
+<p>API renders use paid credits. Your fal website sign-in and free daily videos are separate. A <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noreferrer">fal API key</a> is saved only on this computer in the local .env file. Never send it in chat.</p>
+<input id="apiKey" type="password" autocomplete="off" placeholder="fal API key"/><button id="connect">Save key locally</button>
+</details>
+<div class="row"><h2>Shot library</h2><div class="actions"><button id="readyVisible">Approve visible frames</button><button id="allReady">Select ready</button><button id="batch">Generate selected</button></div></div>
+<div class="row filters">
+<select id="setting" aria-label="Filter by setting"><option value="">All 12 settings</option>{plan.filter((_,i)=>i%3===0).map(s=><option>{s.location}</option>)}</select>
+<select id="state" aria-label="Filter by status"><option value="">All stages</option>{['Draft','Ready','Queued','Submitting','Rendering','Downloading','Review','Approved','Check provider'].map(s=><option>{s}</option>)}</select>
+<small id="cost"></small></div>
+<div class="row"><small id="exportCount"></small><div class="actions"><button id="allApproved">Select approved clips</button><button id="previewExport">Export 60s preview</button><button id="hourExport">Export 1-hour set</button></div></div>
+<output id="exportStatus" role="status">Exports appear in Admin → Production and Assets.</output>
+<div id="tiles">
+{plan.map(s=><article data-id={s.id}><button class="tile"><img loading="lazy" alt=""/><b>{String(s.id).padStart(2,'0')}　{s.label}</b><span>{s.location}</span></button><label><input type="checkbox" aria-label={'Select '+s.label}/><span class="state">Draft</span></label></article>)}
+</div>
+</section>
+<script>
+import {production} from './production.js'
+production()
+</script>
+<style>
+#library{background:#131b19;padding:clamp(12px,2vw,26px);border-radius:16px;margin-top:24px}
+.work{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);gap:24px;margin:18px 0}
+#viewer{position:relative;background:#08100d;aspect-ratio:16/9}
+#viewer img,#viewer video{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+#kind{position:absolute;left:12px;top:12px;padding:7px 12px;background:#000b;color:#fff;font:12px monospace;pointer-events:none}
+#library [hidden]{display:none!important}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center}
+#library button{font-size:14px}#library h3{font-size:28px;letter-spacing:-.04em;margin:24px 0 0}
+#library p{margin:10px 0;font-size:15px}#library #instructions{cursor:text;line-height:1.5}
+#mark,#approve,#generate,#batch{background:#ff9c59;color:#121714}
+#library button:disabled{opacity:.48;cursor:default}
+#library summary{padding:10px 0}#notice{display:block;line-height:1.5;margin-top:10px}
+#tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px}
+article{background:#0d1311;border:1px solid #36423d;border-radius:10px;overflow:hidden}
+article.selected{border-color:#ffa35e;box-shadow:0 0 0 1px #ffa35e}
+#tiles .tile{display:grid;text-align:left;width:100%;padding:0;border:none;gap:6px;background:transparent;color:#fff6de}
+.tile img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#212622}
+.tile span,.tile b,article label{padding:0 11px}
+article label{display:flex;align-items:center;gap:8px;margin:12px 0}
+#tiles .state{color:#b9cfc4}article input{accent-color:#ff9e56}
+.filters select{width:auto;max-width:100%}.filters{margin-bottom:15px}
+@media(max-width:860px){.work{grid-template-columns:1fr}#tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#library .tile b{font-size:13px}}
+</style>

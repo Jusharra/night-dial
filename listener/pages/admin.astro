@@ -1,0 +1,15 @@
+---
+import '../../src/workspace.css'
+---
+<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex,nofollow"/><meta name="referrer" content="no-referrer"/><title>Night Dial · Artist Studio</title>
+<style>.hosted-login{min-height:100dvh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 20% 10%,#303e2f,#111714 65%)}.hosted-login section{width:min(460px,100%);padding:34px;border:1px solid #34443a;background:#18211c;border-radius:18px;box-shadow:0 30px 90px #0004}.hosted-login h1{margin:25px 0 10px;font-size:38px}.hosted-login .primary{width:100%;margin-top:8px}.hosted-login .brand{margin:0}.hosted-login output{display:block;margin-top:15px;color:var(--accent);line-height:1.5}</style>
+</head><body>
+<div class="hosted-login" id="loginPane"><section><div class="brand"><span class="brand-mark">◉</span>NIGHT DIAL</div><h1>Enter the studio.</h1><p>Private artist production and scheduling. Sign in with your authorized owner email.</p><form id="ownerLogin"><label>Owner email<input name="email" autocomplete="email" type="email" required/></label><button class="primary" id="emailSubmit">Send secure sign-in link</button></form><output id="loginStatus" role="status"></output><p style="margin-top:18px"><a href="/" style="color:var(--muted)">Return to Night Dial ↗</a></p></section></div>
+<div id="hostedShell" class="shell" hidden>
+<aside class="sidebar"><a class="brand" href="#artists"><span class="brand-mark">◉</span><span>NIGHT DIAL<small>STUDIO</small></span></a>
+<nav aria-label="Studio navigation"><a data-nav="artists" href="#artists"><span>◉</span> Artists</a><a data-nav="calendar" href="#calendar"><span>▦</span> Schedule</a><a data-nav="business" href="#business"><span>⌁</span> Business</a><a data-nav="settings" href="#settings"><span>⚙</span> Settings</a></nav>
+<div class="sidebar-bottom"><div class="cloud-indicator"><i></i><span id="cloudStatus">Connecting to Supabase</span></div><div class="storage-track"><i id="storageFill"></i></div><small id="storageText"></small><a href="/">Listener site ↗</a><button class="quiet" id="signOut">Sign out</button></div></aside>
+<main class="main"><header class="topbar"><div id="breadcrumb">Artist Studio</div><button class="quiet" id="refresh">↻ Refresh</button></header><div id="screen"><div class="loading"><div class="loading-ring"></div><p>Loading your private artist catalog…</p></div></div></main>
+</div><dialog id="modal"><form id="modalForm"><header><h2 id="modalTitle"></h2><button type="button" class="quiet" id="closeModal" aria-label="Close">×</button></header><div id="modalBody"></div><output id="modalMessage" role="status"></output><button class="primary" id="modalSubmit" type="submit">Save</button></form></dialog><output class="toast" id="toast" role="status" hidden></output>
+<script>import '../../src/hosted.js'</script>
+</body></html>

@@ -1,4 +1,8 @@
 ---
+import Compare from '../Compare.astro'
+import Production from '../Production.astro'
+import {existsSync} from 'node:fs'
+const ready=['sol-vale-08.mp4','sol-vale-headphone-08.mp4'].every(f=>existsSync('private/sol-take/'+f))
 import {angles,rooms,moves} from '../shots.js'
 ---
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/><meta name="robots" content="noindex"/><title>Night Dial • Production studio</title></head>
@@ -6,7 +10,10 @@ import {angles,rooms,moves} from '../shots.js'
 <header><a href="/">◉ NIGHT DIAL</a><a href="/admin/">Studio records ↗</a></header>
 <small>PRODUCTION　 /　 SOL VALE　 /　 120 BPM</small>
 <h1>Movement library<span>.</span></h1>
-<p>Owner rehearsal • Drafts stay in this browser. The 3D model previews blocking and timing. Export shot directions for the final cinematic shoot.</p>
+<p>Review Sol’s opening frames, generate and approve takes, and build the next After Hours set.</p>
+<Production />
+<h2 id="rehearsalStage">3D rehearsal</h2>
+<p>Use the animated proxy to preview the choreography and camera blocking.</p>
 <div class="layout">
 <main>
 <div class="stage"><canvas aria-label="Animated DJ rehearsal"></canvas><b id="stamp"></b><span id="badge">3D REHEARSAL</span></div>
@@ -28,14 +35,14 @@ import {angles,rooms,moves} from '../shots.js'
 <output id="message" aria-live="polite"></output>
 </aside>
 </div>
-<div class="row"><h2>Shot bank</h2><small>36 TAKES　 /　 450 CUTS</small></div>
-<div id="bank"></div>
+<div id="bank" hidden style="display:none"></div>
+{ready && <Compare />}
 <script>
 import {library,timeline,clock,prompt,angles,rooms,moves} from '../shots.js'
 import {createStage} from '../rehearsal.js'
 const $=(s:string)=>document.getElementById(s) as any
 const audio=document.querySelector('audio')!,canvas=document.querySelector('canvas')!
-const key='nd:sol:v1',shots=JSON.parse(localStorage.getItem(key)||'null')||library()
+const key='nd:sol:v2',shots=JSON.parse(localStorage.getItem(key)||'null')||library()
 let index=0,playing=false,time=0,last=performance.now()
 let frame:any
 try{frame=createStage(canvas)}catch{$('badge').textContent='3D unavailable • Enable WebGL'}
@@ -65,6 +72,7 @@ shots.forEach((s:any,i:number)=>{
  $('bank').append(b);index=i;update()
 })
 select(0)
+window.addEventListener("nd-shot",(event:Event)=>{manual();select((event as CustomEvent).detail-1);playing=true;$('run').textContent="Pause motion"})
 for(const k of ['room','angle','move','notes'])$(k).oninput=()=>{
  manual();shots[index][k]=k==='notes'?$(k).value:$(k).selectedIndex
  update();localStorage.setItem(key,JSON.stringify(shots));$('message').textContent='Saved in this browser'

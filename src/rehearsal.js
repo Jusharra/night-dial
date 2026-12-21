@@ -104,5 +104,6 @@ export function createStage(canvas){
    camera.lookAt(0,[1.22,1.47,.8][shot.angle],shot.angle===2?.56:0)
    renderer.render(world,camera)
  }
+ frame.dispose=()=>renderer.dispose()
  return frame
 }

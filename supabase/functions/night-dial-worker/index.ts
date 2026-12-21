@@ -1,0 +1,131 @@
+import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now} from "../_shared/studio.ts";
+const H3="https://queue.fal.run/minimax/h3-max/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose";
+const safeError=(e:any)=>e instanceof ApiError?e.message:"The cloud worker could not complete this step.";
+async function fail(j:any,message:string){
+ await jobChange(j.id,j.action==="Movement"?"Check provider":"Failed",{result_message:message});
+ if(j.action==="Movement"){
+  await shotChange(j.artist_id,j.shot_no,"Check provider",{issue:message});
+  const waiting=checked(await db.from("artist_jobs").select("id,shot_no").eq("artist_id",j.artist_id).eq("action","Movement").eq("state","Queued"));
+  for(const q of waiting){await jobChange(q.id,"Cancelled",{result_message:"Batch paused after a provider issue"});await shotChange(j.artist_id,q.shot_no,"Ready",{issue:"Batch paused after a provider issue"});}
+ }
+}
+async function pauseStorage(j:any,message:string){
+ await jobChange(j.id,"Storage required",{result_message:message});
+ if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Downloading",{issue:message});
+}
+async function resultBytes(url:string){
+ const r=await fetch(providerUrl(url),{signal:AbortSignal.timeout(55000)});
+ if(!r.ok)throw new ApiError(r.status,"Could not fetch provider output.");
+ const length=Number(r.headers.get("content-length")||0);
+ if(length>maxFile)throw new ApiError(413,"The full export exceeds the Free project's individual-object limit. Download the provider output before its URL expires.");
+ const reader=r.body?.getReader();if(!reader)throw new ApiError(502,"Provider output is empty.");
+ let total=0;const chunks:Uint8Array[]=[];
+ try{
+  while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>maxFile){await reader.cancel();throw new ApiError(413,"Provider output exceeds the 48 MB cloud upload limit.");}chunks.push(value);}
+ }finally{reader.releaseLock();}
+ if(await bytesUsed()+total>limit)throw new ApiError(409,"Insufficient Supabase storage. Download the provider output and free space before retrying backup.");
+ const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+ return bytes.buffer;
+}
+async function attachOutput(j:any,url:string){
+ const d={...j.details,provider_output:providerUrl(url),result_asset_id:j.details.result_asset_id||crypto.randomUUID()};
+ j=await jobChange(j.id,"Downloading",{details:d,result_message:"Saving and verifying the provider output."});
+ if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Downloading");
+ try{
+  const existing=checked(await db.from("artist_assets").select("*").eq("id",d.result_asset_id).maybeSingle());
+  const bytes=existing?null:await resultBytes(url);
+  const role=j.action==="Movement"?"Movement clip":d.seconds===3600?"Set":"Promo";
+  const filename=j.action==="Movement"?"Shot "+String(j.shot_no).padStart(2,"0")+" - take.mp4":String(d.title||"Night Dial set")+".mp4";
+  const a=existing||await backupBytes(j.artist_id,role,filename,"video/mp4",bytes!,undefined,d.result_asset_id);
+  if(j.action==="Movement"){
+    await shotChange(j.artist_id,j.shot_no,"Review",{video_asset_id:a.id,issue:null});
+  }else{
+    let release=j.details.release_id?checked(await db.from("studio_records").select("*").eq("id",j.details.release_id).single()):null;
+    if(!release){
+      const data={Artist:String(j.artist_id),Title:String(d.title||"New set"),Format:d.seconds===3600?"Listening set":"Promo",Seconds:String(d.seconds),BPM:"120",Status:"Review",Video:a.id,Audio:d.audio_id};
+      release=checked(await db.from("studio_records").insert({kind:"Releases",data}).select().single());
+      j=await jobChange(j.id,"Downloading",{details:{...d,release_id:release.id}});
+    }
+    checked(await db.from("release_assets").upsert([{artist_id:j.artist_id,release_id:release.id,asset_id:a.id,purpose:"video"},{artist_id:j.artist_id,release_id:release.id,asset_id:d.audio_id,purpose:"audio"}],{onConflict:"release_id,asset_id"}));
+  }
+  await jobChange(j.id,"Done",{result_asset_id:a.id,result_message:"Cloud backup verified."});
+ }catch(e){await pauseStorage(j,safeError(e)+" The render itself will not be charged again on backup retry.");}
+}
+async function submitVisual(j:any,key:string){
+ if(j.action==="Movement"&&await bytesUsed()+18_000_000>limit){
+  await fail(j,"Storage capacity is too low for another take. No new provider request was submitted.");return;
+ }
+ let body:any, endpoint:string;
+ if(j.action==="Movement"){
+  const frame=await asset(j.artist_id,j.details.frame_asset_id);
+  body={image_url:await mediaUrl(frame,21600),prompt:j.details.prompt,duration:8,resolution:"1080P"};endpoint=H3;
+ }else{
+  const d=j.details,seconds=d.seconds,videoUrls=await Promise.all(d.shots.map(async(s:any)=>mediaUrl(await asset(j.artist_id,s.video_asset_id),21600)));
+  const audio=await mediaUrl(await asset(j.artist_id,d.audio_id),21600);
+  const frames=Array.from({length:Math.ceil(seconds/8)},(_,i)=>({timestamp:i*8000,duration:Math.min(8000,seconds*1000-i*8000),url:videoUrls[i%videoUrls.length]}));
+  body={tracks:[{id:"performance",type:"video",keyframes:frames},{id:"soundtrack",type:"audio",keyframes:[{timestamp:0,duration:seconds*1000,url:audio}]}]};endpoint=COMPOSE;
+ }
+ // Claim before submitting. A timeout or interrupted submission never causes
+ // an automatic second billable request.
+ const claim=checked(await db.from("artist_jobs").update({state:"Submitting"}).eq("id",j.id).eq("state","Queued").select().single());
+ if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Submitting");
+ try{
+  const remote=await fal(endpoint,key,body);
+  if(!remote.status_url||!remote.response_url)throw new ApiError(502,"Provider returned no queue handle.");
+  await jobChange(claim.id,"Rendering",{details:{...j.details,provider:remote},result_message:null});
+  if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Rendering",{provider_job:remote,issue:null});
+ }catch(e){await fail(claim,safeError(e)+" Check fal account history before retrying.");}
+}
+async function advanceVisual(j:any,key:string){
+ if(j.state==="Submitting"){
+  if(j.details.provider)await jobChange(j.id,"Rendering");
+  else await fail(j,"The previous request has no confirmed provider handle. Check fal history before resubmitting.");
+  return;
+ }
+ if(j.state==="Downloading"&&j.details.provider_output){await attachOutput(j,j.details.provider_output);return;}
+ const p=j.details.provider;
+ if(!p){await fail(j,"Provider job handle unavailable.");return;}
+ try{
+  const status=await fal(p.status_url,key);
+  if(["IN_QUEUE","IN_PROGRESS"].includes(status.status))return;
+  if(status.status!=="COMPLETED"){await fail(j,"The provider returned an unsuccessful job status.");return;}
+  const result=await fal(p.response_url,key);
+  const url=j.action==="Movement"?result.video?.url:result.video_url;
+  if(!url)throw new ApiError(502,"Provider output is missing.");
+  await attachOutput(j,url);
+ }catch(e){
+  // Polling is read-only. A transient poll error can be tried later.
+  await jobChange(j.id,"Rendering",{result_message:safeError(e)});
+ }
+}
+async function produceAudio(j:any,key:string){
+ const d=j.details;const claim=checked(await db.from("artist_jobs").update({state:"Submitting"}).eq("id",j.id).eq("state","Queued").select().single());
+ try{
+  const route=j.action==="Music"?"music":"text-to-speech/"+encodeURIComponent(d.voice_id);
+  const body=j.action==="Music"?{prompt:d.prompt,music_length_ms:30000,force_instrumental:true}:{text:d.prompt,model_id:"eleven_multilingual_v2"};
+  const r=await fetch("https://api.elevenlabs.io/v1/"+route,{method:"POST",headers:{"xi-api-key":key,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(110000)});
+  if(!r.ok||!r.headers.get("content-type")?.startsWith("audio/"))throw new ApiError(r.status,"ElevenLabs did not return audio.");
+  const a=await backupBytes(j.artist_id,j.action,j.action+" - "+j.id+".mp3","audio/mpeg",await r.arrayBuffer());
+  await jobChange(j.id,"Done",{result_asset_id:a.id,result_message:"Cloud backup verified."});
+ }catch(e){await fail(claim,safeError(e)+" No automatic paid retry.");}
+}
+Deno.serve(async req=>{
+ if(req.method!=="POST")return json({error:"Use POST."},405);
+ const supplied=req.headers.get("x-night-dial-worker"),expected=await secret("WORKER_TOKEN").catch(()=>null);
+ if(!expected||supplied!==expected)return json({error:"Worker authentication required."},401);
+ const claimed=checked(await db.rpc("studio_claim_worker"));if(!claimed)return json({status:"busy"});
+ try{
+  const jobs=checked(await db.from("artist_jobs").select("*").in("action",["Movement","Export","Music","Voice"]).in("state",["Submitting","Rendering","Downloading","Queued"]).lte("due_at",now()).order("id").limit(45));
+  const active=jobs.find(j=>j.state!=="Queued");
+  const j=active||jobs[0];if(!j)return json({status:"idle"});
+  if(["Movement","Export"].includes(j.action)){
+    const key=await secret("FAL_KEY");if(!key)return json({status:"fal key required"});
+    if(j.state==="Queued")await submitVisual(j,key);else await advanceVisual(j,key);
+  }else{
+    if(j.state!=="Queued")await fail(j,"Previous audio generation interrupted. Check the provider before retrying.");
+    else {const key=await secret("ELEVENLABS_API_KEY");if(key)await produceAudio(j,key);}
+  }
+  return json({status:"processed",job:j.id});
+ }catch(e){return json({error:safeError(e)},500);}
+ finally{await db.rpc("studio_release_worker");}
+});

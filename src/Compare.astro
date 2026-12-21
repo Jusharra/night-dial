@@ -1,0 +1,68 @@
+<section id="compare">
+  <div class="row"><small>SOL VALE　 /　 CAMERA TEST</small><output id="beat">BAR 1 • BEAT 1</output></div>
+  <div id="monitor">
+    <video muted playsinline preload="metadata" src="/media/sol-vale-08.mp4" aria-label="Mixer wide"></video>
+    <video playsinline preload="metadata" src="/media/sol-vale-headphone-08.mp4" aria-label="Headphone profile"></video>
+  </div>
+  <div class="row">
+    <button id="roll">Play takes</button>
+    <div id="views">
+      <button data-view="0">Mixer</button>
+      <button data-view="1">Headphone</button>
+      <button data-view="2" aria-pressed="true">Side by side</button>
+      <button data-view="3">Cut every bar</button>
+    </div>
+    <a href="/media/sol-vale-headphone-08.mp4" download>Save take 02 ↓</a>
+  </div>
+</section>
+<style>
+#compare{margin:24px 0;border-radius:14px}
+#monitor{display:flex;justify-content:center;gap:4px;margin:18px 0}
+video{width:calc(50% - 2px);border-radius:6px;aspect-ratio:16/9;background:#111}
+video:only-of-type,video.full{width:min(100%,820px)}
+#views{display:flex;gap:4px;flex-wrap:wrap}
+button[aria-pressed=true],#roll{background:#ff9952;color:#161410}
+a{font-size:14px}
+@media(max-width:680px){#monitor{flex-direction:column}video{width:100%}}
+</style>
+<script>
+const [wide,profile]=Array.from(document.querySelectorAll<HTMLVideoElement>('#monitor video'))
+const roll=document.querySelector<HTMLButtonElement>('#roll')!
+const views=document.querySelectorAll<HTMLButtonElement>('#views button')
+const beatLabel=document.querySelector<HTMLOutputElement>('#beat')!
+const soundtrack=document.querySelector('audio')!
+let mode=2
+function display(){
+ const beat=Math.floor(profile.currentTime*2)%16
+ const show=mode===3?Math.floor(beat/4)%2:mode
+ wide.hidden=show===1
+ profile.hidden=show===0
+ for(const v of [wide,profile])v.classList.toggle('full',show!==2)
+ beatLabel.textContent='BAR '+(1+Math.floor(beat/4))+' • BEAT '+(1+beat%4)
+}
+function tick(){
+ if(profile.paused)return
+ if(!wide.seeking && Math.abs(wide.currentTime-profile.currentTime)>.09)wide.currentTime=profile.currentTime
+ display()
+ requestAnimationFrame(tick)
+}
+function stop(){profile.pause();wide.pause();roll.textContent='Play takes'}
+for(const button of views)button.onclick=()=>{
+ mode=Number(button.dataset.view)
+ for(const b of views)b.setAttribute('aria-pressed',String(b===button))
+ display()
+}
+roll.onclick=async()=>{
+ if(!profile.paused){stop();return}
+ soundtrack.pause()
+ if(profile.ended||profile.currentTime>7.94)profile.currentTime=0
+ wide.currentTime=profile.currentTime
+ try{
+  await Promise.all([wide.play(),profile.play()])
+  roll.textContent='Pause'
+  tick()
+ }catch{stop();beatLabel.textContent='Check sign-in and local take files'}
+}
+profile.onended=stop
+soundtrack.addEventListener('play',stop)
+</script>

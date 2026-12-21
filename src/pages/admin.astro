@@ -1,109 +1,15 @@
 ---
-import {readFileSync} from 'node:fs'
-const local = readFileSync('admin.html','utf8')
-const css = local.split('<style>')[1].split('</style>')[0]
-const editor = local.slice(local.indexOf('<output'),local.indexOf('<script'))
+import '../workspace.css'
 ---
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width" />
-<meta name="robots" content="noindex,nofollow" />
-<meta name="referrer" content="no-referrer" />
-<title>Night Dial • Owner studio</title>
-<style is:inline set:html={css}></style>
-</head>
-<body>
-<header><b>◉ NIGHT DIAL　 /　 STUDIO</b><a href="/">Listener site ↗</a></header>
-<div id="demo" hidden>
-<small>PUBLIC DEMO　 /　 BROWSER ONLY</small>
-<p>Try the studio with sample data. Drafts and files stay on this device. Avoid sensitive information. Clearing browser data removes them.</p>
-<button id="backup">Export records ↓</button>
-</div>
-<a class="hero" href="/studio/"><small>PRODUCTION　 /　 SOL VALE</small><strong>Movement library ↗</strong>36 shots　 ·　 12 settings　 ·　 60-minute rehearsal</a>
-<style is:global>
-.hero{display:grid;gap:12px;background:linear-gradient(90deg,#16201eef,transparent),url(/sol.png) 74% 40%/cover;padding:4vw;color:white;text-decoration:none;border-radius:16px;margin:22px 0}
-.hero strong{font-size:clamp(26px,4vw,60px);letter-spacing:-.06em}
-#demo{padding-top:20px}#demo p{max-width:650px;color:#cecec6}#demo button{font-size:14px}
-</style>
-<form id="login" onsubmit="return false">
-<h2>Open the studio</h2>
-<label>Owner email<input required type="email" autocomplete="email" /></label>
-<button type="submit" disabled>Send sign-in link</button>
-<p id="setup">Cloud sign-in is waiting for Supabase setup.</p>
-</form>
-<Fragment set:html={editor} />
-<script>
-import { createClient } from '@supabase/supabase-js'
-import { preview,backup } from '../preview.js'
-import { mount } from '../owner.js'
-const url = import.meta.env.PUBLIC_SUPABASE_URL
-const key = import.meta.env.PUBLIC_SUPABASE_PUBLISHABLE_KEY
-if (url && key?.startsWith('sb_publishable_')) {
-  const client = createClient(url,key)
-  const files = client.storage.from('studio-assets')
-  const pilot = new Map([['sol.png','/sol.png'],['last-train.mp4','/media/last-train.mp4'],['teaser.mp4','/media/teaser.mp4']])
-  function check(result:any){
-    if(result.error) throw new Error(result.error.message)
-    return result.data
-  }
-  async function api(path:string,body:any){
-    if(path==='login'){
-      check(await client.auth.signInWithOtp({email:body.email,options:{
-        shouldCreateUser:false,emailRedirectTo:location.origin+'/admin/'
-      }}))
-      return 'Check your email for the sign-in link.'
-    }
-    if(path==='logout')return check(await client.auth.signOut({scope:'local'}))
-    if(path==='state'){
-      if(!(await client.auth.getSession()).data.session)throw new Error('')
-      const records=[],assets=[...pilot.keys()]
-      for(let start=0;;start+=500){
-        const rows=check(await client.from('studio_records').select('id,kind,rev,data').order('id').range(start,start+499))
-        records.push(...rows)
-        if(rows.length<500)break
-      }
-      if(!records.length){
-        await client.auth.signOut({scope:'local'})
-        throw new Error('This account has no studio access.')
-      }
-      for(let offset=0;;offset+=100){
-        const batch=check(await files.list('',{limit:100,offset}))
-        assets.push(...batch.map((file:any)=>file.name))
-        if(batch.length<100)break
-      }
-      return {records,assets,jobs:[],connected:[],eleven:false}
-    }
-    if(path==='save'){
-      const table=client.from('studio_records')
-      const query=body.id?table.update({data:body.data}).eq('id',body.id).eq('rev',body.rev):
-        table.insert({kind:body.kind,data:body.data})
-      if(!check(await query.select('id').maybeSingle()))throw new Error('Record changed elsewhere. Reload before editing.')
-      return
-    }
-    if(path==='upload'){
-      const file=body.get('file')
-      if(file.size>49_000_000 || !/\.(png|jpg|wav|mp3|mp4)$/i.test(file.name))throw new Error('Choose a supported file up to 49 MB.')
-      return check(await files.upload(crypto.randomUUID()+'-'+file.name.toLowerCase().replace(/[^a-z0-9.-]/g,'-'),file))
-    }
-    if(path==='download'){
-      const link=document.createElement('a')
-      link.href=pilot.get(body)??check(await files.createSignedUrl(body,60,{download:true})).signedUrl
-      link.download=body
-      link.click()
-      return
-    }
-    throw new Error('Use the local production studio for this action.')
-  }
-  document.querySelector('#setup')!.textContent='Open your email link in this browser.'
-  document.querySelector<HTMLButtonElement>('#login button')!.disabled=false
-  mount(api,true)
-}else{
-  document.getElementById('demo')!.hidden=false
-  document.getElementById('logout')!.hidden=true
-  document.getElementById('login')!.hidden=true
-  document.getElementById('backup')!.onclick=backup
-  mount(preview,true)
-}
-</script>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex,nofollow"/><meta name="referrer" content="no-referrer"/><title>Night Dial · Artist Studio</title></head>
+<body><div class="shell">
+<aside class="sidebar">
+<a class="brand" href="#artists"><span class="brand-mark">◉</span><span>NIGHT DIAL<small>STUDIO</small></span></a>
+<nav aria-label="Studio navigation"><a data-nav="artists" href="#artists"><span>◉</span> Artists</a><a data-nav="calendar" href="#calendar"><span>▦</span> Schedule</a><a data-nav="business" href="#business"><span>⌁</span> Business</a><a data-nav="settings" href="#settings"><span>⚙</span> Settings</a></nav>
+<div class="sidebar-bottom"><div class="cloud-indicator"><i></i><span id="cloudStatus">Connecting to Supabase</span></div><div class="storage-track"><i id="storageFill"></i></div><small id="storageText"></small><a href="/">Listener site ↗</a><button class="quiet" id="signOut">Sign out</button></div>
+</aside>
+<main class="main"><header class="topbar"><div id="breadcrumb">Artist Studio</div><button class="quiet" id="refresh">↻ Refresh</button></header><div id="screen"><div class="loading"><div class="loading-ring"></div><p>Loading your private artist catalog…</p></div></div></main>
+</div><dialog id="modal"><form id="modalForm"><header><h2 id="modalTitle"></h2><button type="button" class="quiet" id="closeModal" aria-label="Close">×</button></header><div id="modalBody"></div><output id="modalMessage" role="status"></output><button class="primary" id="modalSubmit" type="submit">Save</button></form></dialog><output class="toast" id="toast" role="status" hidden></output>
+<script>import {mountWorkspace} from '../workspace.js';mountWorkspace()</script>
 </body></html>

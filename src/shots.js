@@ -1,3 +1,4 @@
+import plan from "./sol-plan.json"
 export const rooms=[
  ['Tokyo loft','Amber window light','city',0xff8641],
  ['Bangkok roof','Rose skyline','city',0xff6287],
@@ -17,7 +18,7 @@ export const angles=['Front wide','Side portrait','Mixer detail']
 export const seconds=3600
 export const clock=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t%60)).padStart(2,'0')
 export function library(){
- return rooms.flatMap((room,r)=>angles.map((_,i)=>({room:r,angle:i,move:i===2?[0,2,4][r%3]:[1,3,5][(r+i)%3],notes:''})))
+ return plan.map((shot,i)=>({room:Math.floor(i/3),angle:shot.angle,move:shot.move,notes:shot.action}))
 }
 export function prompt(shot){
  const [name,light]=rooms[shot.room]

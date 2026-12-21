@@ -1,0 +1,391 @@
+import {createStage} from './rehearsal.js'
+import {rooms,moves,angles} from './shots.js'
+
+export function mountWorkspace(transport={}){
+ const $=id=>document.getElementById(id)
+ const screen=$('screen'), modal=$('modal')
+ const e=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+ const button=(label,action,cls='',attrs='')=>'<button type="button" class="'+cls+'" data-action="'+e(action)+'" '+attrs+'>'+e(label)+'</button>'
+ const aHref=(text,href,cls='button')=>'<a class="'+cls+'" href="'+e(href)+'">'+e(text)+'</a>'
+ const badge=(text,theme='')=>'<span class="badge '+theme+'">'+e(text)+'</span>'
+ const status=s=>badge(s,s==='BackedUp'||s==='Approved'||s==='Done'?'':s==='Pending'||s==='Backup pending'||s==='Check provider'||s==='LocalOnly'?'warn':'neutral')
+ const imgUrl=id=>transport.mediaUrl?transport.mediaUrl(id):'/api/workspace/assets/'+encodeURIComponent(id)
+ const image=(id,cls='',alt='')=>id&&imgUrl(id)?'<img class="'+cls+'" loading="lazy" src="'+imgUrl(id)+'" alt="'+e(alt)+'"/>':''
+ const select=(name,opts,current,required=false)=>'<select name="'+e(name)+'" '+(required?'required':'')+'>'+opts.map(o=>{const [value,label]=Array.isArray(o)?o:[o,o];return '<option value="'+e(value)+'" '+(String(value)===String(current)?'selected':'')+'>'+e(label)+'</option>'}).join('')+'</select>'
+ const field=(label,name,value='',type='text',required=false)=>'<label>'+e(label)+(type==='notes'?'<textarea name="'+name+'" rows="3">'+e(value)+'</textarea>':'<input name="'+name+'" type="'+type+'" value="'+e(value)+'" '+(required?'required':'')+'/>')+'</label>'
+ const group=(label,html)=>'<label>'+e(label)+html+'</label>'
+ const empty=(t)=>'<div class="empty">'+e(t)+'</div>'
+ const size=b=>b>=1e9?(b/1e9).toFixed(2)+' GB':(b/1e6).toFixed(1)+' MB'
+ const name=r=>r?.data?.Name||r?.data?.Title||'Untitled'
+ const records=(kind,scope=detail?.records||[])=>scope.filter(r=>r.kind===kind)
+ const artistLink=(aid,tab='overview')=>'#artist/'+aid+'/'+tab
+ const artistAsset=(id)=>detail?.assets.find(a=>a.id===id)
+ let directory=null,detail=null,route=null,currentShot=null,readySelection=new Set(),editSelection=new Set(),filter='All stages'
+ let view='frame',stage=null,raf=0,dirty=false,working=false,loadSerial=0,toastTimer
+ const roomOptions=rooms.map((r,i)=>[i,r[0]]),angleOptions=angles.map((x,i)=>[i,x]),moveOptions=moves.map((x,i)=>[i,x])
+ const tabs=[['overview','Overview'],['movement','Movement Studio'],['production','Production'],['publishing','Schedule & Publishing'],['business','Licensing & Revenue']]
+ const shotRow=()=>detail?.shots.find(s=>s.shot_no===currentShot)
+ const artistId=()=>Number(route?.aid)
+ const api=transport.api|| (async(path,body)=>{
+   const init=body===undefined?{}:{method:'POST',headers:{'X-Studio':'owner'},body:body instanceof FormData?body:JSON.stringify(body)}
+   if(body!==undefined&&!(body instanceof FormData))init.headers['Content-Type']='application/json'
+   const res=await fetch('/api/workspace'+path,init)
+   if(res.status===401){location.href='/admin/';throw Error('Sign in again.')}
+   const json=await res.json().catch(()=>({}))
+   if(!res.ok)throw Error(json.error||'The workspace request could not be completed. Please refresh and try again.')
+   return json
+ })
+ function notify(text,error=false){
+   const t=$('toast');t.textContent=text;t.classList.toggle('error',error);t.hidden=false
+   clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,6000)
+ }
+ async function act(task,message='Saved to Supabase'){
+   if(working)return
+   working=true
+   try{await task();dirty=false;await load(false);notify(message)}
+   catch(err){notify(err.message,true)}
+   finally{working=false}
+ }
+ function modalForm(title,body,submit,handler){
+   $('modalTitle').textContent=title;$('modalBody').innerHTML=body;$('modalMessage').textContent='';$('modalSubmit').textContent=submit;$('modalSubmit').disabled=false
+   $('modalForm').onsubmit=async event=>{
+     event.preventDefault();const btn=$('modalSubmit');btn.disabled=true;$('modalMessage').textContent='Saving…'
+     try{const result=await handler(new FormData(event.currentTarget));modal.close();dirty=false;await load(false);notify(result||'Saved to Supabase')}
+     catch(err){$('modalMessage').textContent=err.message;btn.disabled=false}
+   }
+   modal.showModal()
+ }
+ $('closeModal').onclick=()=>modal.close()
+ modal.addEventListener('click',event=>{const el=event.target.closest('[data-action^="download:"]');if(el&&transport.download)transport.download(el.dataset.action.split(':')[1]).catch(err=>notify(err.message,true))})
+ $('signOut').onclick=transport.signOut|| (async()=>{await fetch('/api/logout',{method:'POST',headers:{'X-Studio':'owner'}});location.replace('/admin/')})
+ $('refresh').onclick=()=>{if(!dirty||confirm('Discard unsaved direction changes?')){dirty=false;load(true)}}
+ function parseRoute(){
+   const p=location.hash.slice(1).split('/')
+   return p[0]==='artist'&&Number(p[1])>0?{page:'artist',aid:Number(p[1]),tab:tabs.some(t=>t[0]===p[2])?p[2]:'overview'}:{page:['calendar','business','settings'].includes(p[0])?p[0]:'artists'}
+ }
+ function stopStage(){cancelAnimationFrame(raf);stage?.dispose?.();stage=null}
+ function portrait(r,assets=directory?.assets||[]){
+   return assets.find(a=>a.id===r.data.PortraitAsset)||assets.find(a=>a.artist_id===r.id&&a.media_role==='Reference')
+ }
+ function updateStorage(){
+   $('cloudStatus').textContent='Supabase connected';$('storageText').textContent=size(directory.bytes)+' / 1 GB'
+   $('storageFill').style.width=Math.min(100,100*directory.bytes/directory.limit)+'%'
+ }
+ async function load(full=true){
+   const serial=++loadSerial, next=parseRoute(),changed=route?.aid!==next.aid
+   try{
+     const [d,w]=await Promise.all([api(''),next.page==='artist'?api('/'+next.aid):Promise.resolve(null)])
+     if(serial!==loadSerial)return
+     directory=d;detail=w;route=next;updateStorage()
+     if(changed){currentShot=null;view='frame';readySelection.clear();editSelection.clear();filter='All stages'}
+     if(detail&&!detail.shots.some(s=>s.shot_no===currentShot))currentShot=detail.shots[0]?.shot_no??null
+     for(const id of readySelection)if(!detail?.shots.some(s=>s.shot_no===id&&s.state==='Ready'))readySelection.delete(id)
+     for(const id of editSelection)if(!detail?.shots.some(s=>s.shot_no===id&&s.state==='Approved'))editSelection.delete(id)
+     paint()
+   }catch(err){if(serial===loadSerial){$('cloudStatus').textContent='Connection interrupted';screen.innerHTML=empty(err.message);notify(err.message,true)}}
+ }
+ function title(label,heading,desc,extra=''){return '<div class="page-title"><div><small class="overline">'+e(label)+'</small><h1>'+e(heading)+'</h1><p>'+e(desc)+'</p></div>'+extra+'</div>'}
+ function directoryView(){
+   const artists=records('Artists',directory.records)
+   return title('Night Dial / Resident roster','Artists','Choose a resident to enter their dedicated studio.',button('+ New artist','new-artist','primary'))+
+      '<div class="artist-grid">'+artists.map((r,index)=>{
+         const pic=portrait(r),shots=directory.shots.filter(s=>s.artist_id===r.id),approved=shots.filter(s=>s.state==='Approved').length
+         const initials=name(r).split(' ').map(x=>x[0]).join('').slice(0,2)
+         return '<a class="artist-card" href="'+artistLink(r.id)+'"><div class="artist-art" style="background:radial-gradient(ellipse at 65% 20%, '+['#796043','#3a5b55','#665578','#725343','#496576'][index%5]+', #1c2c28 70%)">'+(pic?image(pic.id,'',name(r)):('<span class="monogram">'+e(initials)+'</span>'))+'</div><div class="artist-meta"><h2>'+e(name(r))+'</h2><p>'+e(r.data.Genre)+' · '+e(r.data.Show||'New resident')+'</p><div class="card-line"><span>'+approved+' / '+shots.length+' approved takes</span><span>Open studio ↗</span></div></div></a>'
+      }).join('')+'</div>'
+ }
+ function workspaceHeader(){
+   const a=detail.artist,p=portrait(a,detail.assets),data=a.data
+   return '<div class="hero">'+(p?image(p.id):'')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.map(([k,label])=>'<a class="'+(route.tab===k?'active':'')+'" href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
+ }
+ function stat(label,big,sub){return '<div class="stat"><small>'+e(label)+'</small><strong>'+e(big)+'</strong><p>'+e(sub)+'</p></div>'}
+ function overview(){
+   const approved=detail.shots.filter(s=>s.state==='Approved').length
+   const backup=detail.assets.filter(a=>a.backup_state==='BackedUp').length
+   return '<div class="stat-grid">'+stat('Movement library',approved+' / '+detail.shots.length,'Approved takes')+stat('Release catalog',records('Releases').length,'Sets and promos')+stat('Private backups',backup+' / '+detail.assets.length,'Verified cloud assets')+'</div><div class="two"><div class="panel"><h2>Movement Studio</h2><p>Build the visual performance. Rehearse a motion, direct the camera, render and approve each take.</p><div class="actions" style="margin-top:16px">'+aHref('Open movement library',artistLink(artistId(),'movement'),'button primary')+'</div></div><div class="panel"><h2>Production</h2><p>Listen, assemble approved takes into full sets, create promos and prepare release assets.</p><div class="actions" style="margin-top:16px">'+aHref('Open production',artistLink(artistId(),'production'))+'</div></div></div><div class="section-title"><h2>Release catalog</h2>'+aHref('View all',artistLink(artistId(),'production'),'button small')+'</div>'+releaseCards(records('Releases').slice(0,4))+'<div class="section-title"><h2>Recent jobs</h2></div>'+jobsList(detail.jobs.slice(0,5))
+ }
+ function direction(s){
+   const d=s.direction||{},oldRoom=rooms.findIndex(r=>r[0].toLowerCase()===String(d.location).toLowerCase())
+   return {...d,room:Number.isInteger(d.room)?d.room:oldRoom>=0?oldRoom:artistId()===1?Math.min(11,Math.floor((s.shot_no-1)/3)):0,angle:d.angle??0,move:d.move??5,bpm:d.bpm??120}
+ }
+ function directionForm(d,disabled=false){
+   return '<fieldset style="border:0;margin:0;padding:0" '+(disabled?'disabled':'')+'>'+field('Shot label','label',d.label||'New movement','text',true)+
+       '<div class="form-grid">'+group('Rehearsal setting',select('room',roomOptions,d.room))+group('Camera',select('angle',angleOptions,d.angle))+group('Motion',select('move',moveOptions,d.move))+field('BPM','bpm',d.bpm,'number')+'</div>'+
+       field('Scene / location in render prompt','location',d.location)+field('Performance notes','action',d.action,'notes')+field('Additional visual instructions','extra',d.extra,'notes')+'</fieldset>'
+ }
+ function movement(){
+   const s=shotRow()
+   if(!s)return '<div class="panel"><h2>Build the first movement</h2><p>Set up this artist’s reference image and create a shot. Each workspace has its own independent library.</p><div class="actions" style="margin-top:15px">'+button('+ New shot','new-shot','primary')+button('Upload reference','upload-reference')+'</div></div>'
+   const d=direction(s),a=artistAsset(s.frame_asset_id),video=artistAsset(s.video_asset_id),editable=['Draft','Ready'].includes(s.state)
+   let controls=button('Opening frame','view-frame','small')+button('3D rehearsal','view-3d','small')+button('Play take','view-video','small',video?'':'disabled')
+   const primary=s.state==='Draft'?button('Approve frame','ready','primary',a?.backup_state==='BackedUp'?'':'disabled'):
+      s.state==='Ready'?button('Generate · $1.28','generate-one','primary',directory.fal?'':'disabled'):
+      s.state==='Review'?button('Approve take','approve','primary',video?.backup_state==='BackedUp'?'':'disabled'):''
+   const stateActions=primary+(editable?'<details><summary>Change opening frame</summary><div class="actions">'+button('Choose frame','choose-frame','small')+button('Upload frame','upload-frame','small')+'</div></details>':'')+
+       (['Draft','Ready','Check provider'].includes(s.state)?button('Import MP4','import','small'):'')+
+       (['Review','Approved'].includes(s.state)?button('New draft','revise','small'):'')+
+       (s.state==='Queued'?button('Cancel queued','cancel','small'):'')+
+       (s.state==='Check provider'?button('Check request','check','small',s.submitted?'':'disabled')+button('Resolve issue','clear','small'):'')
+   return '<div class="section-title"><div><h2>Movement library</h2><p>'+detail.shots.length+' shots · '+detail.shots.filter(s=>s.state==='Approved').length+' approved takes · '+detail.shots.filter(s=>s.state==='Ready').length+' ready opening frames</p></div>'+button('+ New shot','new-shot','primary')+'</div><div class="shot-editor"><div class="panel"><div class="preview" id="preview">'+(a?image(a.id,'','Opening frame'): '<div class="placeholder">Choose or upload an opening frame</div>')+
+       (video?'<video id="takeVideo" controls playsinline loop hidden preload="metadata" src="'+imgUrl(video.id)+'"></video>':'')+'<canvas id="rehearsalCanvas" hidden></canvas><span class="preview-label" id="previewLabel">Opening frame</span></div><div class="actions preview-controls">'+controls+(a?(transport.download?button('Save image','download:'+a.id,'small'):aHref('Save image',imgUrl(a.id)+'?download=1','button small')):'')+'</div>'+
+       '<div class="shot-caption"><div class="row"><h3>Shot '+String(s.shot_no).padStart(2,'0')+' · '+e(d.label)+'</h3>'+status(s.state)+'</div><p>'+e(d.location)+' · '+e(angles[d.angle])+' · '+e(moves[d.move])+'</p>'+ (video?'<p>Take backup '+status(video.backup_state)+(video.backup_state!=='BackedUp'?button('Retry backup','retry:'+video.id,'small'):'')+'</p>':'')+'<p>'+e(s.issue||'')+'</p><div class="actions" style="margin-top:12px">'+stateActions+'</div></div></div>'+
+       '<div class="panel"><div class="row"><h2>Direct the performance</h2>'+status(editable?'Editable':s.state)+'</div><form id="directionForm">'+directionForm(d,!editable)+ '<div class="actions">'+button('Save direction','save-direction','primary',editable?'':'disabled')+button('Copy render prompt','copy-prompt','small')+'</div></form><details style="margin-top:12px"><summary>Actual generation prompt</summary><div class="prompt-box" id="promptText">'+e(s.prompt)+'</div></details><p class="storage-notice">The rehearsal controls update the saved render instructions. The 3D figure previews choreography; the opening frame preserves the artist’s identity.</p>'+
+       (!directory.fal?'<p class="message">For paid renders, connect fal in '+aHref('Settings','#settings','button small')+'. For free generations, download this frame and copy the prompt to <a href="https://fal.ai/agent" target="_blank" rel="noreferrer" style="color:var(--accent)">fal Agent ↗</a>, then import the MP4.</p>':'')+'</div></div>'+
+       '<div class="section-title"><div><h2>Select shots</h2><p id="batchCount">'+readySelection.size+' ready selected · $'+(readySelection.size*1.28).toFixed(2)+'</p></div><div class="filters">'+select('filter',['All stages','Draft','Ready','Queued','Rendering','Review','Approved','Check provider'],filter)+button('Select ready','select-ready')+button('Generate selected','generate-batch','primary',readySelection.size&&directory.fal?'':'disabled')+'</div></div><div class="shot-grid">'+detail.shots.filter(x=>filter==='All stages'||x.state===filter).map(x=>'<article class="shot '+(x.shot_no===currentShot?'selected':'')+'"><button class="tile" type="button" data-action="shot:'+x.shot_no+'"><div class="thumb">'+(x.frame_asset_id?image(x.frame_asset_id):'No frame')+'</div><b>'+String(x.shot_no).padStart(2,'0')+' · '+e(x.direction.label)+'</b><small>'+e(x.direction.location||'')+'</small></button><label><input type="checkbox" data-ready="'+x.shot_no+'" '+(readySelection.has(x.shot_no)?'checked':'')+' '+(x.state==='Ready'?'':'disabled')+'/> '+status(x.state)+'</label></article>').join('')+'</div>'+(directory.hosted?'<div class="section-title"><h2>Render queue</h2></div>'+jobsList(detail.jobs.filter(j=>j.action==='Movement')):'')
+ }
+ function releaseCards(rows){
+   return rows.length?'<div class="release-grid">'+rows.map(r=>{
+     const d=r.data,links=detail.release_assets.filter(l=>l.release_id===r.id),a=artistAsset(links.find(l=>l.purpose==='video')?.asset_id),art=links.find(l=>l.purpose==='artwork')?.asset_id||portrait(detail.artist,detail.assets)?.id
+     return '<article class="release-card"><div class="thumb">'+(art?image(art):'Session')+'</div><div class="content">'+status(d.Status||'Review')+'<h3>'+e(d.Title)+'</h3><p>'+e(d.Format)+' · '+String(Math.floor(Number(d.Seconds||0)/60)).padStart(2,'0')+':'+String(Number(d.Seconds||0)%60).padStart(2,'0')+'</p><div class="actions">'+(a?button('Play','play:'+a.id,'small'):'')+button('Edit','record:Releases:'+r.id,'small')+'</div>'+(a?'<p style="margin-top:8px">Backup '+status(a.backup_state)+'</p>':'')+'</div></article>'
+   }).join('')+'</div>':empty('No releases yet. Assemble a set or create a release from your media.')
+ }
+ function jobsList(rows){
+   return rows.length?'<div class="panel list">'+rows.map(j=>'<div class="list-row"><div><strong>'+e(j.action)+(j.shot_no?' · Shot '+j.shot_no:'')+'</strong><p>'+e(j.result_message||j.details?.title||j.due_at&&new Date(j.due_at).toLocaleString()||'')+'</p></div><div class="actions">'+status(j.state)+(j.result_asset_id?button('Open asset','play:'+j.result_asset_id,'small'):'')+(directory.hosted&&j.state==='Storage required'?button('Retry backup','retry-job:'+j.id,'small'):'')+(directory.hosted&&j.details?.provider_output?aHref('Provider output',j.details.provider_output,'button small'):'')+(j.action!=='Movement'&&['Queued','Awaiting encoder'].includes(j.state)?button('Cancel','cancel-job:'+j.id,'small'):'')+'</div></div>').join('')+'</div>':empty('No jobs in this workspace.')
+ }
+ function assetRows(rows){
+   return rows.length?'<div class="panel asset-list">'+rows.map(a=>'<div class="list-row"><div><strong>'+e(a.filename)+'</strong><p>'+e(a.media_role)+' · '+size(a.bytes)+'</p></div><div class="actions">'+status(a.backup_state)+button('Open','play:'+a.id,'small')+(transport.download?button('Download','download:'+a.id,'small'):aHref('↓',imgUrl(a.id)+'?download=1','button small'))+(a.backup_state!=='BackedUp'?button('Retry','retry:'+a.id,'small'):'')+'</div></div>').join('')+'</div>':empty('Add media to this artist.')
+ }
+ function production(){
+   const approved=detail.shots.filter(s=>s.state==='Approved'&&artistAsset(s.video_asset_id)?.backup_state==='BackedUp')
+   const audios=detail.assets.filter(a=>a.mime.startsWith('audio/')&&a.media_role==='Music')
+   const media=detail.assets.filter(a=>['Reference','Music','Voice','Set','Promo','Movement clip'].includes(a.media_role))
+   return '<div class="section-title"><div><h2>Create a session</h2><p>Assemble approved performance clips with this artist’s soundtrack.</p></div><div class="actions">'+button('Upload media','upload-general')+button('Generate music','gen-music','primary',directory.eleven?'':'disabled')+'</div></div>'+
+       '<div class="two"><div class="panel"><h3>Approved footage</h3><div class="actions" style="margin:12px 0">'+button('Select all approved','select-approved','small')+'<small id="editCount">'+editSelection.size+' selected in edit order</small></div>'+(approved.length?'<div class="shot-grid">'+approved.map(s=>'<article class="shot"><div class="thumb">'+image(s.frame_asset_id)+'</div><label><input type="checkbox" data-edit="'+s.shot_no+'" '+(editSelection.has(s.shot_no)?'checked':'')+'/> '+e(s.direction.label)+'</label><div style="padding:0 10px 10px">'+button('Preview','play:'+s.video_asset_id,'small')+'</div></article>').join('')+'</div>':empty('Approve at least two backed-up takes in Movement Studio.'))+'</div>'+
+       '<form id="setForm" class="panel"><h3>Set editor</h3>'+field('Release title','title',detail.artist.data.Show||'New session','text',true)+group('Soundtrack',select('audio_id',[['','Choose music'],...audios.map(a=>[a.id,a.filename])],audios.find(a=>a.filename==='after-hours.mp3')?.id||audios[0]?.id,true))+group('Length',select('seconds',[[60,'60-second promo'],[3600,'One-hour set']],3600))+'<p class="storage-notice">Choose a soundtrack at least as long as the export. The editor uses eight-second, four-bar camera cuts. Full-resolution hour masters may exceed the current storage allowance; their exact source clips and timeline remain backed up.</p><button type="submit" class="primary" '+(editSelection.size>=2&&audios.length?'':'disabled')+'>Render selected clips</button></form></div>'+
+       '<div class="section-title"><div><h2>Releases & promos</h2><p>Review and approve media before distribution.</p></div>'+button('+ Release','record:Releases:0')+'</div>'+releaseCards(records('Releases'))+
+       '<div class="section-title"><h2>Production jobs</h2></div>'+jobsList(detail.jobs.filter(j=>j.action!=='Movement'&&j.action!=='Broadcast'))+
+       '<div class="section-title"><h2>Artist media</h2><div class="actions">'+button('Generate voice','gen-voice','small',directory.eleven?'':'disabled')+button('Upload media','upload-general','small')+'</div></div>'+assetRows(media)
+ }
+ const schema={
+   Artists:[['Name','Name','text',true],['Genre','Musical style','text',true],['Show','Series name'],['Language','Language'],['Persona','Character profile','notes'],['VisualBrief','Visual brief','notes'],['VoiceID','ElevenLabs voice ID']],
+   Releases:[['Title','Title','text',true],['Format','Format',['Listening set','Virtual concert','Themed journey','Promo','Venue loop']],['Seconds','Duration in seconds','number'],['BPM','BPM','number'],['Status','Status',['Review','Approved','Hold']],['Evidence','Rights and licensed material','notes'],['Territories','Territories'],['Credits','Credits','notes']],
+   Events:[['Name','Event name','text',true],['City','City'],['Country','Country'],['Venue','Venue'],['When','Date and time','datetime-local'],['Timezone','Timezone'],['Status','Status',['Lead','Pitch','Booked','Completed']],['Source','Source'],['Notes','Notes','notes']],
+   Distribution:[['Release','Release','release',true],['Platform','Platform',['YouTube','Twitch','Spotify','TIDAL','TikTok','Direct','Other']],['Method','Method',['Manual upload','Distributor','Live encoder','Venue delivery']],['Status','Status',['Planned','Submitted','Published','Removed']],['Date','Date','date'],['Link','Published URL','url'],['Notes','Notes','notes']],
+   Licenses:[['Licensee','Licensee','text',true],['Release','Release','release'],['Venue','Venue'],['Contact','Contact'],['Territory','Territory'],['Start','Start date','date',true],['Expiry','Expiry date','date',true],['FeeUSD','Fee USD','number'],['Status','Status',['Draft','Signed','Renewed','Closed']],['Scope','Scope','notes'],['Agreement','Agreement reference']],
+   Income:[['Source','Revenue model',['Streaming','Donation','Paid chat','Licensing','Sponsor placement','Affiliate','Merchandise','Name / image / likeness','Digital collectible / NFT','Virtual ticket','Pay-per-view','Other']],['Partner','Partner','text',true],['Release','Release','release'],['License','License','license'],['AmountUSD','Amount USD','number',true],['Status','Status',['Proposed','Invoiced','Received','Refunded']],['Date','Date','date'],['Deliverables','Deliverables','notes'],['Reference','Reference']],
+   Contacts:[['Name','Name','text',true],['Role','Role',['Promoter','Venue','Community','Artist','Sponsor','Other']],['Country','Country'],['City','City'],['Contact','Contact'],['FollowUp','Follow-up','date'],['Notes','Notes','notes']]
+ }
+ function recordTitle(r){return r.data.Title||r.data.Name||r.data.Licensee||r.data.Partner||r.data.Platform||r.kind}
+ function recordList(rows){
+   return rows.length?'<div class="panel list">'+rows.map(r=>{
+     const d=r.data,artistName=directory.records.find(x=>x.id===r.artist_id)?.data.Name
+     const info=[route.page!=='artist'?artistName:null,d.City,d.Venue,d.Platform,d.When,d.Date,d.FeeUSD?'$'+d.FeeUSD:null,d.AmountUSD?'$'+d.AmountUSD:null].filter(Boolean).join(' · ')
+     return '<div class="list-row"><div><strong>'+e(recordTitle(r))+'</strong><p>'+e(info||d.Notes||'')+'</p></div><div class="actions">'+(d.Status?status(d.Status):'')+button('Edit','record:'+r.kind+':'+r.id,'small')+'</div></div>'
+   }).join('')+'</div>':empty('Nothing recorded here yet.')
+ }
+ function publishing(){
+   return '<div class="section-title"><div><h2>Events & live scheduling</h2><p>Keep this artist’s bookings and approved streams together.</p></div><div class="actions">'+button('+ Event','record:Events:0')+button('Schedule broadcast','schedule','primary',directory.hosted||directory.connected.length?'':'disabled')+'</div></div>'+recordList(records('Events'))+
+       '<div class="section-title"><h2>Scheduled streams</h2></div>'+jobsList(detail.jobs.filter(j=>j.action==='Broadcast'))+
+       '<div class="section-title"><div><h2>Distribution</h2><p>Track publishing to streaming, social, and venue destinations.</p></div>'+button('+ Distribution entry','record:Distribution:0')+'</div>'+recordList(records('Distribution'))+
+       '<p class="storage-notice">Hosted schedules are saved in Supabase. A continuous RTMP broadcast needs a managed encoder connection. The publishing log records uploads and delivery.</p>'
+ }
+ function business(scope){
+   const rows=scope||detail.records
+   const revenue=records('Income',rows),net=revenue.reduce((n,r)=>n+Number(r.data.AmountUSD||0)*({Received:1,Refunded:-1}[r.data.Status]||0),0)
+   return '<div class="stat-grid">'+stat('Net receipts','$'+net.toFixed(2),'Received minus refunds')+stat('Licenses',records('Licenses',rows).length,'Agreements recorded')+stat('Revenue entries',revenue.length,'All revenue models')+'</div><div class="section-title"><h2>Licensing</h2>'+(route.page==='artist'?button('+ License','record:Licenses:0'):'')+'</div>'+recordList(records('Licenses',rows))+
+       '<div class="section-title"><h2>Revenue</h2>'+button('+ Income','record:Income:0')+'</div>'+recordList(revenue)+'<div class="section-title"><h2>Contacts</h2>'+button('+ Contact','record:Contacts:0')+'</div>'+recordList(records('Contacts',rows))
+ }
+ function settings(){
+   const connections=[['fal video','FAL_KEY',directory.fal,'Generate cinematic movement clips from a reference frame.'],['ElevenLabs','ELEVENLABS_API_KEY',directory.eleven,'Generate preview music and voice when needed.'],['YouTube RTMP','YOUTUBE_RTMP_URL',directory.connected.includes('YouTube'),'Send approved scheduled streams to YouTube.'],['Twitch RTMP','TWITCH_RTMP_URL',directory.connected.includes('Twitch'),'Send approved scheduled streams to Twitch.']]
+   return title('Owner preferences','Settings','Your production connections and private storage.')+'<div class="panel"><div class="row"><h2>Supabase storage</h2>'+status('Connected')+'</div><p>'+size(directory.bytes)+' used of 1 GB · Free plan</p><div class="storage-track" style="margin:15px 0"><i style="width:'+Math.min(100,100*directory.bytes/directory.limit)+'%"></i></div><p>New takes are uploaded and verified automatically. Outputs exceeding the free storage allowance remain available from the provider for download and backup retry while the provider URL is valid.</p></div><div class="section-title"><h2>Provider connections</h2></div><div class="two">'+connections.filter(c=>!directory.hosted||!c[1].endsWith('_RTMP_URL')).map(([label,key,connected,description])=>'<div class="panel"><div class="row"><h3>'+e(label)+'</h3>'+badge(connected?'Key saved':'Not connected',connected?'':'neutral')+'</div><p style="margin:12px 0">'+e(description)+'</p>'+button(connected?'Update connection':'Connect','connect:'+key,'small')+'</div>').join('')+'</div>'
+ }
+ function paint(){
+   stopStage()
+   for(const el of document.querySelectorAll('[data-nav]'))el.classList.toggle('active',el.dataset.nav===(route.page==='artist'?'artists':route.page))
+   $('breadcrumb').innerHTML=route.page==='artist'?'<a href="#artists">Artists</a> / '+e(name(detail.artist)):'Night Dial / '+e(route.page[0].toUpperCase()+route.page.slice(1))
+   if(route.page==='artist'){
+     const content=route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
+     screen.innerHTML=workspaceHeader()+content
+     if(route.tab==='movement'&&shotRow()){
+       showPreview(view)
+       const form=$('directionForm')
+       form.addEventListener('input',()=>{dirty=true;if(form.elements.room.value!==String(direction(shotRow()).room)&&document.activeElement===form.elements.room)form.elements.location.value=rooms[Number(form.elements.room.value)][0]
+         $('promptText').textContent='Unsaved direction. Save to update the exact generation prompt.'
+       })
+     }
+     if(route.tab==='production')$('setForm')?.addEventListener('submit',event=>{
+       event.preventDefault();const d=Object.fromEntries(new FormData(event.currentTarget));const secs=Number(d.seconds),cents=Math.ceil(secs*.02)
+       const charge=directory.hosted?' Estimated fal composition cost $'+(cents/100).toFixed(2)+'. Oversized output may require download or more storage.':''
+       if(!confirm('Render '+(secs===3600?'a one-hour set':'a 60-second preview')+' from '+editSelection.size+' approved clips?'+charge))return
+       act(()=>api('/'+artistId()+'/export',{...d,seconds:secs,ids:[...editSelection],confirm:'RENDER',cents}),'Production job queued')
+     })
+   }else if(route.page==='artists')screen.innerHTML=directoryView()
+   else if(route.page==='settings')screen.innerHTML=settings()
+   else if(route.page==='calendar')screen.innerHTML=title('Night Dial','Schedule','Events across your resident roster.')+recordList(records('Events',directory.records))
+   else screen.innerHTML=title('Night Dial','Business','Licenses, receipts and contacts across your roster.')+business(directory.records)
+ }
+ function showPreview(which){
+   const canvas=$('rehearsalCanvas'), vid=$('takeVideo'),pic=document.querySelector('#preview img'),placeholder=document.querySelector('#preview .placeholder')
+   if(!canvas)return
+   if(which==='video'&&!vid)which='frame'
+   view=which;stopStage()
+   if(pic)pic.hidden=which!=='frame';if(placeholder)placeholder.hidden=which!=='frame'
+   canvas.hidden=which!=='3d';if(vid){vid.hidden=which!=='video';if(which!=='video')vid.pause()}
+   $('previewLabel').textContent=which==='3d'?'3D choreography rehearsal':which==='video'?'Rendered take':'Opening frame'
+   if(which==='video')vid.play().catch(()=>{})
+   if(which==='3d'){
+     try{stage=createStage(canvas);const start=performance.now();function loop(t){
+       const form=$('directionForm');if(!form||!stage)return
+       stage({room:Number(form.elements.room.value),angle:Number(form.elements.angle.value),move:Number(form.elements.move.value)},((t-start)/1000)%8)
+       raf=requestAnimationFrame(loop)
+     }raf=requestAnimationFrame(loop)}catch{notify('3D rehearsal requires WebGL support.',true)}
+   }
+ }
+ function recordModal(kind,id){
+   const r=id?(detail?.records.find(r=>r.id===id)||directory.records.find(r=>r.id===id)):null
+   const aid=kind==='Artists'?(r?.id||null):r?.artist_id||route.aid||null,d=r?.data||{}
+   let body=schema[kind].map(([key,label,type='text',required=false])=>{
+     if(Array.isArray(type))return group(label,select(key,type,d[key]||type[0]))
+     if(type==='release'||type==='license'){
+       const opts=directory.records.filter(r=>r.kind===(type==='release'?'Releases':'Licenses')&&r.artist_id===aid).map(r=>[r.id,recordTitle(r)])
+       return group(label,select(key,[['','Choose…'],...opts],d[key],required))
+     }
+     return field(label,key,d[key],type,required)
+   }).join('')
+   if(kind==='Artists'&&r){
+     let assets=detail?.assets||directory.assets.filter(a=>a.artist_id===r.id)
+     body+=group('Reference portrait',select('PortraitAsset',[['','Use artist reference'],...assets.filter(a=>a.mime.startsWith('image/')).map(a=>[a.id,a.filename])],d.PortraitAsset||portrait(r,assets)?.id))
+     body+=group('Rehearsal soundtrack',select('RehearsalAudio',[['','Default / silent'],...assets.filter(a=>a.media_role==='Music').map(a=>[a.id,a.filename])],d.RehearsalAudio))
+   }
+   if(kind==='Releases'&&detail){
+     const links=detail.release_assets.filter(l=>l.release_id===id)
+     for(const [label,key,purpose,prefix] of [['Video','Video','video','video/'],['Soundtrack','Audio','audio','audio/']]){
+       const opts=detail.assets.filter(a=>a.mime.startsWith(prefix)).map(a=>[a.id,a.filename])
+       body+=group(label,select(key,[['','Choose…'],...opts],links.find(a=>a.purpose===purpose)?.asset_id||d[key]))
+     }
+   }
+   modalForm((r?'Edit ':'New ')+kind.replace(/s$/,''),body,'Save',async fd=>{
+     const data=Object.fromEntries(fd)
+     const saved=await api('/records',{id:r?.id,rev:r?.rev,artist_id:aid,kind,data})
+     if(kind==='Artists'&&!r)location.hash=artistLink(saved.id)
+     return 'Saved to private artist catalog'
+   })
+ }
+ function newShot(){
+   const d={label:'New movement',room:0,angle:0,move:5,bpm:120,location:rooms[0][0],action:'',extra:''}
+   const pic=portrait(detail.artist,detail.assets)
+   const options=detail.assets.filter(a=>a.mime.startsWith('image/')&&a.backup_state==='BackedUp').map(a=>[a.id,a.filename])
+   modalForm('New movement',directionForm(d)+group('Opening frame',select('frame_asset_id',[['','Attach later'],...options],pic?.id)),'Create shot',async fd=>{
+     const data=Object.fromEntries(fd);data.frame_asset_id=data.frame_asset_id||null
+     const saved=await api('/'+artistId()+'/shots',data);currentShot=saved.shot_no;view='frame';return 'New shot saved'
+   })
+ }
+ function uploadModal(role,onUpload){
+   const allowed=role==='Reference'||role==='Opening frame'?'image/png,image/jpeg':role==='Movement clip'?'video/mp4':'image/png,image/jpeg,audio/mpeg,audio/wav,video/mp4'
+   const fields=(role==='Source'?group('Media type',select('role',['Music','Reference','Promo','Voice','Set','Source'],'Music')):'')+'<label>Choose file<input name="file" type="file" accept="'+allowed+'" required/></label><p class="storage-notice">The original stays on this computer. Supabase receives a private, checksum-verified backup when space is available.</p>'
+   modalForm(role==='Movement clip'?'Import eight-second take':'Upload '+role.toLowerCase(),fields,'Upload and back up',async fd=>{
+     if(role==='Movement clip'){
+       const a=await api('/'+artistId()+'/shots/'+currentShot+'/import',fd);view='video';return a.backup_state==='BackedUp'?'Take imported and backed up':'Take imported locally; retry backup before approval'
+     }
+     fd.set('role',role==='Source'?fd.get('role'):role)
+     const a=await api('/'+artistId()+'/upload',fd)
+     if(onUpload)await onUpload(a)
+     return a.backup_state==='BackedUp'?'Media uploaded and verified':'Media saved locally; backup needs attention'
+   })
+ }
+ function play(id){
+   const a=artistAsset(id)||directory.assets.find(x=>x.id===id)
+   if(!a)return notify('Asset unavailable',true)
+   const url=imgUrl(id)
+   const player=!url?'<p>This file is archived in parts or is available only on the production computer. Use Download if a complete cloud backup exists.</p>':a.mime.startsWith('video/')?'<video controls playsinline autoplay style="width:100%" src="'+url+'"></video>':a.mime.startsWith('audio/')?'<audio controls autoplay style="width:100%" src="'+url+'"></audio>':a.mime.startsWith('image/')?'<img style="width:100%" src="'+url+'" alt="'+e(a.filename)+'"/>':'<p>Download the original file.</p>'
+   modalForm(a.filename,player+'<div class="row" style="margin:12px 0">'+status(a.backup_state)+(transport.download?button('Download original','download:'+id,'small'):aHref('Download original',url+'?download=1','button small'))+'</div>','Close',async()=> '')
+   $('modal').addEventListener('close',()=>{$('modalBody').replaceChildren()},{once:true})
+ }
+ function queue(ids){
+   if(!ids.length)return
+   const cents=ids.length*128
+   if(!confirm('Start '+ids.length+' paid fal video render(s)? Estimated first-pass cost $'+(cents/100).toFixed(2)+'.'))return
+   act(()=>api('/'+artistId()+'/generate',{ids,cents,confirm:'GENERATE'}),'Render jobs queued in Supabase')
+ }
+ function shotAction(action,data={}){
+   if(dirty&&action!=='direction'){notify('Save rehearsal changes before this action.',true);return}
+   act(()=>api('/'+artistId()+'/shots/'+currentShot+'/'+action,data),'Movement updated')
+ }
+ screen.addEventListener('click',event=>{
+   const el=event.target.closest('[data-action]');if(!el||el.disabled)return
+   const [action,arg,id]=el.dataset.action.split(':')
+   if(action==='new-artist')return recordModal('Artists',0)
+   if(action==='edit-artist')return recordModal('Artists',artistId())
+   if(action==='record')return recordModal(arg,Number(id))
+   if(action==='new-shot'){if(dirty)return notify('Save direction first.',true);return newShot()}
+   if(action==='shot'){
+     if(dirty&&!confirm('Discard unsaved direction changes?'))return
+     dirty=false;currentShot=Number(arg);view=shotRow()?.video_asset_id?'video':'frame';paint()
+     document.querySelector('.shot-editor')?.scrollIntoView({behavior:'smooth',block:'start'})
+     return
+   }
+   if(action.startsWith('view-'))return showPreview(action.slice(5))
+   if(action==='save-direction'){
+     const data=Object.fromEntries(new FormData($('directionForm')));view='3d';return shotAction('direction',data)
+   }
+   if(action==='copy-prompt'){
+     if(dirty)return notify('Save direction before copying the updated prompt.',true)
+     return navigator.clipboard.writeText(shotRow().prompt).then(()=>notify('Prompt copied')).catch(()=>notify('Copy the text under Actual generation prompt.',true))
+   }
+   if(action==='choose-frame'){
+     const options=detail.assets.filter(a=>a.mime.startsWith('image/')).map(a=>[a.id,a.filename+' · '+a.backup_state])
+     return modalForm('Choose opening frame',group('Artist image',select('asset_id',options,shotRow().frame_asset_id,true)),'Use image',async fd=>{await api('/'+artistId()+'/shots/'+currentShot+'/frame',Object.fromEntries(fd));view='frame';return 'Opening frame saved'})
+   }
+   if(action==='upload-frame')return uploadModal('Opening frame',a=>api('/'+artistId()+'/shots/'+currentShot+'/frame',{asset_id:a.id}))
+   if(action==='upload-reference')return uploadModal('Reference')
+   if(action==='upload-general')return uploadModal('Source')
+   if(action==='import')return uploadModal('Movement clip')
+   if(action==='generate-one')return dirty?notify('Save direction first.',true):queue([currentShot])
+   if(action==='generate-batch')return dirty?notify('Save direction first.',true):queue([...readySelection])
+   if(action==='select-ready'){detail.shots.filter(s=>s.state==='Ready'&&(filter==='All stages'||filter==='Ready')).forEach(s=>readySelection.add(s.shot_no));document.querySelectorAll('[data-ready]').forEach(n=>n.checked=readySelection.has(Number(n.dataset.ready)));return updateSelections()}
+   if(action==='select-approved'){detail.shots.filter(s=>s.state==='Approved'&&artistAsset(s.video_asset_id)?.backup_state==='BackedUp').forEach(s=>editSelection.add(s.shot_no));document.querySelectorAll('[data-edit]').forEach(n=>n.checked=editSelection.has(Number(n.dataset.edit)));return updateSelections()}
+   if(['ready','approve','cancel','check'].includes(action))return shotAction(action)
+   if(action==='revise'&&confirm('Return to draft? The previous take remains saved in artist media.'))return shotAction(action)
+   if(action==='clear'&&confirm('Have you checked the previous fal request and confirmed it is safe to start over?'))return shotAction(action,{confirm:'CHECKED'})
+   if(action==='retry')return act(()=>api('/'+artistId()+'/assets/'+arg+'/retry',{}),'Backup checked')
+   if(action==='play')return play(arg)
+   if(action==='download'&&transport.download)return transport.download(arg).catch(err=>notify(err.message,true))
+   if(action==='retry-job')return act(()=>api('/'+artistId()+'/jobs/'+arg+'/retry',{}),'Backup retry queued; no new render requested')
+   if(action==='cancel-job'&&confirm('Cancel this queued or running job?'))return act(()=>api('/'+artistId()+'/jobs/'+arg+'/cancel',{}),'Job cancelled')
+   if(action==='connect'){
+     return modalForm('Provider connection',field('Key or RTMP URL','key','','password',true)+'<p>Saved securely on the production backend, never exposed to browser code.</p>','Save connection',async fd=>{await api('/settings',{name:arg,key:fd.get('key')});return 'Connection saved'})
+   }
+   if(action==='gen-music'||action==='gen-voice'){
+     const kind=action==='gen-music'?'Music':'Voice'
+     return modalForm('Generate '+kind.toLowerCase(),field('Prompt','prompt','','notes',true)+(kind==='Voice'?field('Voice ID','voice_id',detail.artist.data.VoiceID||'','text',true):'')+'<p>This uses paid ElevenLabs credits. Music creates a 30-second track.</p>'+field('Type GENERATE to authorize','confirm','','text',true),'Generate',async fd=>{
+       if(fd.get('confirm')!=='GENERATE')throw Error('Type GENERATE to authorize this provider request.')
+       await api('/'+artistId()+'/produce',{...Object.fromEntries(fd),action:kind});return 'Production queued'
+     })
+   }
+   if(action==='schedule'){
+     const approved=records('Releases').filter(r=>r.data.Status==='Approved'&&detail.release_assets.some(a=>a.release_id===r.id&&a.purpose==='video'))
+     if(!approved.length)return notify('Approve a release with documented rights first.',true)
+     return modalForm('Schedule broadcast',group('Approved release',select('release_id',approved.map(r=>[r.id,r.data.Title]),approved[0].id,true))+group('Platform',select('platform',directory.hosted?['YouTube','Twitch']:directory.connected,directory.hosted?'YouTube':directory.connected[0]))+field('Local date and time','due','','datetime-local',true)+field(directory.hosted?'Type SCHEDULE to save the plan':'Type BROADCAST to authorize','confirm','','text',true)+(directory.hosted?'<p>This saves the schedule in Supabase. A managed encoder must be connected before streaming.</p>':'<p>The private production computer must remain on and connected.</p>'),'Schedule',async fd=>{
+       const x=Object.fromEntries(fd);if(x.confirm!==(directory.hosted?'SCHEDULE':'BROADCAST'))throw Error(directory.hosted?'Type SCHEDULE to save the plan.':'Type BROADCAST to authorize.');x.confirm='BROADCAST'
+       x.due=new Date(x.due).toISOString();await api('/'+artistId()+'/broadcast',x);return directory.hosted?'Schedule saved; encoder connection required':'Broadcast scheduled'
+     })
+   }
+ })
+ function updateSelections(){
+   if($('batchCount'))$('batchCount').textContent=readySelection.size+' ready selected · $'+(readySelection.size*1.28).toFixed(2)
+   const generate=document.querySelector('[data-action="generate-batch"]');if(generate)generate.disabled=!directory.fal||!readySelection.size
+   if($('editCount'))$('editCount').textContent=editSelection.size+' selected in edit order'
+   const submit=$('setForm')?.querySelector('[type=submit]');if(submit)submit.disabled=editSelection.size<2||!$('setForm').elements.audio_id.value
+ }
+ screen.addEventListener('change',event=>{
+   const n=event.target
+   if(n.dataset.ready){if(n.checked)readySelection.add(Number(n.dataset.ready));else readySelection.delete(Number(n.dataset.ready));updateSelections()}
+   else if(n.dataset.edit){if(n.checked)editSelection.add(Number(n.dataset.edit));else editSelection.delete(Number(n.dataset.edit));updateSelections()}
+   else if(n.name==='filter'){if(dirty){n.value=filter;notify('Save direction before filtering.',true);return}filter=n.value;paint()}
+   else if(n.name==='audio_id')updateSelections()
+ })
+ window.addEventListener('hashchange',()=>{
+   if(dirty&&!confirm('Discard unsaved direction changes?')){history.replaceState(null,'',artistLink(route.aid,route.tab));return}
+   dirty=false;load(true)
+ })
+ setInterval(async()=>{
+   if(working||dirty||modal.open||route?.page!=='artist'||!detail)return
+   try{
+     const next=await api('/'+route.aid)
+     const prev=JSON.stringify([detail.shots.map(s=>[s.shot_no,s.state,s.video_asset_id,s.issue]),detail.jobs.map(j=>[j.id,j.state,j.result_asset_id])])
+     const current=JSON.stringify([next.shots.map(s=>[s.shot_no,s.state,s.video_asset_id,s.issue]),next.jobs.map(j=>[j.id,j.state,j.result_asset_id])])
+     if(prev!==current&&!dirty&&!(document.querySelector('video')&&!document.querySelector('video').paused))await load(false)
+   }catch{/* Reconnect on the next refresh; keep the current view. */}
+ },10000)
+ load()
+}

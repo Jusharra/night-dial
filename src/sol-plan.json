@@ -1,0 +1,362 @@
+[
+  {
+    "location": "Tokyo loft",
+    "light": "Amber window light and the existing skyline. Treat the original loft as Tokyo for the edit.",
+    "action": "Existing medium-wide. Sol turns the EQ knob and smiles.",
+    "id": 1,
+    "label": "EQ turn",
+    "cutaway": false,
+    "angle": 0,
+    "move": 0
+  },
+  {
+    "location": "Tokyo loft",
+    "light": "Amber window light and the existing skyline. Treat the original loft as Tokyo for the edit.",
+    "action": "Existing left profile. Her palm rests on the ivory earcup.",
+    "id": 2,
+    "label": "Headphone cue",
+    "cutaway": false,
+    "angle": 1,
+    "move": 1
+  },
+  {
+    "location": "Tokyo loft",
+    "light": "Amber window light and the existing skyline. Treat the original loft as Tokyo for the edit.",
+    "action": "Overhead mixer insert. Her ringed hand moves one channel fader up, then lifts clear.",
+    "id": 3,
+    "label": "Channel fader",
+    "cutaway": false,
+    "angle": 2,
+    "move": 2
+  },
+  {
+    "location": "Bangkok rooftop",
+    "light": "Rose dusk, distant river, light breeze.",
+    "action": "Three-quarter wide from the far deck. Sol looks across the skyline and drops her gaze to the mixer.",
+    "id": 4,
+    "label": "Skyline glance",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Bangkok rooftop",
+    "light": "Rose dusk, distant river, light breeze.",
+    "action": "Shoulder-height reverse angle. She taps the cue button once and leans toward the sound.",
+    "id": 5,
+    "label": "Cue button",
+    "cutaway": false,
+    "angle": 2,
+    "move": 4
+  },
+  {
+    "location": "Bangkok rooftop",
+    "light": "Rose dusk, distant river, light breeze.",
+    "action": "Slow aerial drift over river lights, ending on the rooftop silhouette.",
+    "id": 6,
+    "label": "River lights",
+    "cutaway": true,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Seoul lounge",
+    "light": "Blue velvet, amber key light on her face.",
+    "action": "Front medium. Shoulders rock gently while her hands rest on the console.",
+    "id": 7,
+    "label": "Shoulder groove",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Seoul lounge",
+    "light": "Blue velvet, amber key light on her face.",
+    "action": "Tight right profile. Eyes close briefly on the break, then open on a small nod.",
+    "id": 8,
+    "label": "Listening close-up",
+    "cutaway": false,
+    "angle": 1,
+    "move": 5
+  },
+  {
+    "location": "Seoul lounge",
+    "light": "Blue velvet, amber key light on her face.",
+    "action": "Low side view along the deck. Two fingertips ride the filter knob and stop.",
+    "id": 9,
+    "label": "Filter turn",
+    "cutaway": false,
+    "angle": 2,
+    "move": 0
+  },
+  {
+    "location": "Chicago warehouse",
+    "light": "Steel beams and backlit haze.",
+    "action": "Low wide through the booth rail. Sol bends her knees into the kick and straightens.",
+    "id": 10,
+    "label": "Low-angle drop",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Chicago warehouse",
+    "light": "Steel beams and backlit haze.",
+    "action": "Over the right shoulder. A short crossfader slide lands on the downbeat.",
+    "id": 11,
+    "label": "Crossfader",
+    "cutaway": false,
+    "angle": 2,
+    "move": 2
+  },
+  {
+    "location": "Chicago warehouse",
+    "light": "Steel beams and backlit haze.",
+    "action": "Overhead cutaway. A small crowd dances in loose pairs under warm moving light.",
+    "id": 12,
+    "label": "Dance floor",
+    "cutaway": true,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Bali shore",
+    "light": "Indigo water, sheltered beach booth.",
+    "action": "Side wide with the horizon level. Sol rocks heel to toe, curls moving lightly in the breeze.",
+    "id": 13,
+    "label": "Beach sway",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Bali shore",
+    "light": "Indigo water, sheltered beach booth.",
+    "action": "Tight three-quarter. She looks toward the waves and turns back to the controller.",
+    "id": 14,
+    "label": "Ocean glance",
+    "cutaway": false,
+    "angle": 1,
+    "move": 5
+  },
+  {
+    "location": "Bali shore",
+    "light": "Indigo water, sheltered beach booth.",
+    "action": "High ocean insert. One wave breaks diagonally across dark sand.",
+    "id": 15,
+    "label": "Shore break",
+    "cutaway": true,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Atlanta listening room",
+    "light": "Brass sconces, walnut booth, intimate audience.",
+    "action": "Seated eye-level view. Sol nods toward a listener just off camera.",
+    "id": 16,
+    "label": "Listener nod",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Atlanta listening room",
+    "light": "Brass sconces, walnut booth, intimate audience.",
+    "action": "Medium close. One relaxed palm rises in greeting, then returns to the deck.",
+    "id": 17,
+    "label": "Greeting",
+    "cutaway": false,
+    "angle": 1,
+    "move": 3
+  },
+  {
+    "location": "Atlanta listening room",
+    "light": "Brass sconces, walnut booth, intimate audience.",
+    "action": "Reverse shot from the booth. Two listeners exchange a smile and settle into the groove.",
+    "id": 18,
+    "label": "Audience reaction",
+    "cutaway": true,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Osaka record shop",
+    "light": "Record sleeves and warm shelf lighting, no readable logos.",
+    "action": "Slow push down the aisle. Sol is already mixing at the end of the shelves.",
+    "id": 19,
+    "label": "Aisle reveal",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Osaka record shop",
+    "light": "Record sleeves and warm shelf lighting, no readable logos.",
+    "action": "Left shoulder view. She checks the deck display, then taps a lit pad.",
+    "id": 20,
+    "label": "Pad tap",
+    "cutaway": false,
+    "angle": 2,
+    "move": 4
+  },
+  {
+    "location": "Osaka record shop",
+    "light": "Record sleeves and warm shelf lighting, no readable logos.",
+    "action": "Macro insert. A black record spins under a steady tonearm, reflections tracking the grooves.",
+    "id": 21,
+    "label": "Vinyl spin",
+    "cutaway": true,
+    "angle": 2,
+    "move": 5
+  },
+  {
+    "location": "Paris café",
+    "light": "Rain on glass, low lamps and evening reflections.",
+    "action": "Wide through the window. Sol shifts weight slowly in the glow of a lamp.",
+    "id": 22,
+    "label": "Through glass",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Paris café",
+    "light": "Rain on glass, low lamps and evening reflections.",
+    "action": "Tight front portrait. She tilts her head, breathes out and smiles with her eyes.",
+    "id": 23,
+    "label": "Quiet smile",
+    "cutaway": false,
+    "angle": 1,
+    "move": 5
+  },
+  {
+    "location": "Paris café",
+    "light": "Rain on glass, low lamps and evening reflections.",
+    "action": "Rack focus from rain on the pane to her moving silhouette behind it.",
+    "id": 24,
+    "label": "Rain focus",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Mediterranean deck",
+    "light": "Aegean dusk and warm rail lights.",
+    "action": "Wide from the bow. Sol keeps one hand on the mixer as the boat moves gently.",
+    "id": 25,
+    "label": "Bow wide",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Mediterranean deck",
+    "light": "Aegean dusk and warm rail lights.",
+    "action": "Right profile. She dips a shoulder, then follows the bass with a measured head nod.",
+    "id": 26,
+    "label": "Profile nod",
+    "cutaway": false,
+    "angle": 1,
+    "move": 5
+  },
+  {
+    "location": "Mediterranean deck",
+    "light": "Aegean dusk and warm rail lights.",
+    "action": "Stern cutaway. The wake opens into two luminous trails.",
+    "id": 27,
+    "label": "Wake",
+    "cutaway": true,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Downtown loft",
+    "light": "Midnight windows and a passing train, visually distinct from Tokyo.",
+    "action": "High rear diagonal. Sol listens over the deck as train lights sweep the wall.",
+    "id": 28,
+    "label": "Train lights",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Downtown loft",
+    "light": "Midnight windows and a passing train, visually distinct from Tokyo.",
+    "action": "Tight portrait from the opposite side of Take 02. She presses the right earcup and nods twice.",
+    "id": 29,
+    "label": "Right earcue",
+    "cutaway": false,
+    "angle": 1,
+    "move": 1
+  },
+  {
+    "location": "Downtown loft",
+    "light": "Midnight windows and a passing train, visually distinct from Tokyo.",
+    "action": "Top-down detail. Her fingertips turn a single dial back to its center mark.",
+    "id": 30,
+    "label": "Center dial",
+    "cutaway": false,
+    "angle": 2,
+    "move": 0
+  },
+  {
+    "location": "Island terrace",
+    "light": "Palm shadows and warm dusk over water.",
+    "action": "Medium wide through leaves. Sol sways with her shoulders loose and elbows low.",
+    "id": 31,
+    "label": "Palm sway",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  },
+  {
+    "location": "Island terrace",
+    "light": "Palm shadows and warm dusk over water.",
+    "action": "Front close-up. She meets the lens for one beat and looks down with a half smile.",
+    "id": 32,
+    "label": "Eye contact",
+    "cutaway": false,
+    "angle": 1,
+    "move": 5
+  },
+  {
+    "location": "Island terrace",
+    "light": "Palm shadows and warm dusk over water.",
+    "action": "Low crowd insert. Two pairs of feet mark the kick on the timber floor.",
+    "id": 33,
+    "label": "Dancing feet",
+    "cutaway": true,
+    "angle": 2,
+    "move": 5
+  },
+  {
+    "location": "After-hours club",
+    "light": "Ultraviolet arches and a soft amber light on her face.",
+    "action": "Symmetrical full booth. Sol lifts one arm to cue the room, then brings it down.",
+    "id": 34,
+    "label": "Crowd cue",
+    "cutaway": false,
+    "angle": 0,
+    "move": 3
+  },
+  {
+    "location": "After-hours club",
+    "light": "Ultraviolet arches and a soft amber light on her face.",
+    "action": "Close tracking profile. She leans into the mix, then lifts her gaze as the bass returns.",
+    "id": 35,
+    "label": "Bass return",
+    "cutaway": false,
+    "angle": 1,
+    "move": 5
+  },
+  {
+    "location": "After-hours club",
+    "light": "Ultraviolet arches and a soft amber light on her face.",
+    "action": "Slow rear pullback. Sol lowers her hands as the arches dim, leaving a clean ending for the fade.",
+    "id": 36,
+    "label": "Closing pullback",
+    "cutaway": false,
+    "angle": 0,
+    "move": 5
+  }
+]
