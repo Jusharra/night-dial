@@ -13,6 +13,18 @@ export function publicReleaseKind(data:any){
  if(data.Format!=="Promo"&&seconds===3600&&!vertical)return "session";
  return null;
 }
+export function youtubeId(value:unknown):string|null{
+ if(typeof value!=="string"||!value.trim())return null;
+ if(/^[A-Za-z0-9_-]{11}$/.test(value))return value;
+ try{
+  const u=new URL(value),host=u.hostname.toLowerCase(),parts=u.pathname.split("/").filter(Boolean);
+  if(!["https:","http:"].includes(u.protocol)||u.username||u.password)return null;
+  let id:string|null=null;
+  if(host==="youtu.be")id=parts[0];
+  else if(["youtube.com","www.youtube.com","m.youtube.com","www.youtube-nocookie.com","youtube-nocookie.com"].includes(host))id=parts[0]==="watch"?u.searchParams.get("v"): ["embed","shorts","live"].includes(parts[0])?parts[1]:null;
+  return id&&/^[A-Za-z0-9_-]{11}$/.test(id)?id:null;
+ }catch{return null;}
+}
 export function checked<T>(r:{data:T,error:any}):T{
  if(r.error)throw new ApiError(r.error.code==="23505"?409:400,r.error.message||"Database request failed");
  return r.data;
@@ -63,7 +75,7 @@ export async function hash(bytes:ArrayBuffer|Uint8Array){const buffer=bytes inst
 export function safeName(text:string){return text.replace(/[^a-zA-Z0-9._-]+/g,"-").slice(0,120)||"media";}
 export function providerUrl(value:string){
  const u=new URL(value);
- if(u.protocol!=="https:"||!(u.hostname==="fal.media"||u.hostname.endsWith(".fal.media")))throw new ApiError(400,"Unexpected media provider URL.");
+ if(u.protocol!=="https:"||!(u.hostname==="fal.media"||u.hostname.endsWith(".fal.media")||(u.hostname==="storage.googleapis.com"&&u.pathname.startsWith("/falserverless/"))))throw new ApiError(400,"Unexpected media provider URL.");
  return u.href;
 }
 export async function mediaUrl(a:any,seconds=3600){

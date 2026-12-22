@@ -1,4 +1,5 @@
-import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal,publicReleaseKind} from "../_shared/studio.ts";
+import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal,publicReleaseKind,youtubeId} from "../_shared/studio.ts";
+import {cleanCopy,generateCopy} from "../_shared/launch-copy.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
 const ANGLES=["Front wide","Side portrait","Mixer detail"];
 const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold one headphone cup against the ear and nod","Slide the channel fader smoothly","Greet the room with a relaxed wave and return to the mixer","Tap a cue pad with one finger, then lift the hand","Sway gently and nod to the beat"];
@@ -17,12 +18,12 @@ async function direction(aid:number,b:any){
  return {direction:d,prompt};
 }
 async function directory(){
- const [records,workspaces,assets,shots,used,fal,eleven]=await Promise.all([
+ const [records,workspaces,assets,shots,used,fal,eleven,openai]=await Promise.all([
   db.from("studio_records").select("*").order("id"),db.from("artist_workspaces").select("*").order("artist_id"),
-  db.from("artist_assets").select("*").eq("media_role","Reference"),db.from("movement_shots").select("artist_id,shot_no,state"),bytesUsed(),secret("FAL_KEY"),secret("ELEVENLABS_API_KEY")]);
+  db.from("artist_assets").select("*").eq("media_role","Reference"),db.from("movement_shots").select("artist_id,shot_no,state"),bytesUsed(),secret("FAL_KEY"),secret("ELEVENLABS_API_KEY"),secret("OPENAI_API_KEY")]);
  const [views,falStatus]=await Promise.all([assetViews(checked(assets)),falConnection(fal)]);
  return {records:checked(records),workspaces:checked(workspaces),assets:views,shots:checked(shots),
-  bytes:used,limit,hosted:true,fal:falStatus==="Connected",falStatus,falSaved:!!fal,eleven:!!eleven,connected:[]};
+  bytes:used,limit,hosted:true,fal:falStatus==="Connected",falStatus,falSaved:!!fal,eleven:!!eleven,openai:!!openai,connected:[]};
 }
 async function detail(aid:number){
  const [ws,a,records,assets,shots,jobs,links]=await Promise.all([workspace(aid),artist(aid),
@@ -34,7 +35,7 @@ async function detail(aid:number){
  return {workspace:ws,artist:a,records:checked(records),assets:await assetViews(checked(assets)),
   shots:checked(shots).map(({provider_job,...s}:any)=>({...s,submitted:!!provider_job})),
   jobs:checked(jobs).map((j:any)=>({...j,details:{title:j.details?.title,platform:j.details?.platform,
-   provider_output:j.details?.provider_output,seconds:j.details?.seconds}})),release_assets:checked(links)};
+   provider_output:j.details?.provider_output,seconds:j.details?.seconds,release_id:j.details?.release_id,model:j.details?.model}})),release_assets:checked(links)};
 }
 async function saveRecord(x:any){
  const {kind,artist_id:aid,id,rev}=x;
@@ -42,6 +43,7 @@ async function saveRecord(x:any){
  const data={...x.data};
  // Website publication has its own explicit, checked action.
  delete data.WebsitePublished;delete data.WebsitePublishedAt;
+ if(kind==="Releases")for(const key of ["YouTubeId","YouTubeUrl","PremiereAt","LaunchCopy","CopyModel","PlanShots","PlanAudio","PlanRenderer","PlanQueued","MasterReady"])delete data[key];
  if(kind==="Artists"){
   if(!data.Name?.trim()||!data.Genre?.trim()||(id&&id!==aid))throw new ApiError(400,"Artist name and musical style are required.");
   for(const [field,prefix] of [["PortraitAsset","image/"],["RehearsalAudio","audio/"]])if(data[field]&&id)byMime(await asset(aid,data[field]),prefix);
@@ -73,13 +75,55 @@ async function websitePublication(aid:number,id:number,x:any){
  if(x.publish===true){
   if(data.Status!=="Approved"||!data.Evidence?.trim()||data.Archived==="true")throw new ApiError(409,"Approve the release and document its rights before publishing.");
   if(!publicReleaseKind(data))throw new ApiError(409,"Publish a 16-second vertical short, a two-minute landscape promo, or a one-hour landscape session.");
-  const link=checked(await db.from("release_assets").select("asset_id").eq("artist_id",aid).eq("release_id",id).eq("purpose","video").single());
-  const video=byMime(await asset(aid,link.asset_id),"video/");
-  if(video.backup_state!=="BackedUp"||video.storage_parts?.length!==1)throw new ApiError(409,"Publish a verified online video from this artist's library.");
+  if(!youtubeId(data.YouTubeId)){
+   const link=checked(await db.from("release_assets").select("asset_id").eq("artist_id",aid).eq("release_id",id).eq("purpose","video").maybeSingle());
+   if(!link)throw new ApiError(409,"Attach the YouTube video URL or a verified online video first.");
+   const video=byMime(await asset(aid,link.asset_id),"video/");
+   if(video.backup_state!=="BackedUp"||video.storage_parts?.length!==1)throw new ApiError(409,"Attach the YouTube video URL or a verified online video first.");
+  }
   data.WebsitePublished="true";data.WebsitePublishedAt=now();
  }else if(x.publish===false){delete data.WebsitePublished;delete data.WebsitePublishedAt;}
  else throw new ApiError(400,"Choose publish or unpublish.");
  return checked(await db.from("studio_records").update({data}).eq("id",id).eq("rev",release.rev).select().single());
+}
+async function releaseRecord(aid:number,id:number){return checked(await db.from("studio_records").select("*").eq("id",id).eq("artist_id",aid).eq("kind","Releases").single());}
+async function releaseUpdate(release:any,data:any,rev:any){
+ if(release.rev!==Number(rev))throw new ApiError(409,"This release changed. Refresh and try again.");
+ return checked(await db.from("studio_records").update({data}).eq("id",release.id).eq("rev",release.rev).select().single());
+}
+async function saveYouTube(aid:number,id:number,x:any){
+ const release=await releaseRecord(aid,id),data={...release.data},video=youtubeId(x.url);
+ if(x.url&&!video)throw new ApiError(400,"Paste a valid YouTube watch, Shorts, live or premiere video URL.");
+ if(video){data.YouTubeId=video;data.YouTubeUrl="https://www.youtube.com/watch?v="+video;}
+ else{delete data.YouTubeId;delete data.YouTubeUrl;delete data.WebsitePublished;delete data.WebsitePublishedAt;}
+ if(x.premiere){if(!Number.isFinite(Date.parse(x.premiere)))throw new ApiError(400,"Choose a valid premiere time.");data.PremiereAt=new Date(x.premiere).toISOString();}
+ else delete data.PremiereAt;
+ return releaseUpdate(release,data,x.rev);
+}
+async function savePlan(aid:number,x:any){
+ await workspace(aid);
+ const seconds=int(x.seconds,16,3600),ids=x.ids;
+ if(![16,120,3600].includes(seconds)||!Array.isArray(ids)||ids.some(i=>!Number.isInteger(i)||i<1)||new Set(ids).size!==ids.length||ids.length>Math.floor(seconds/(seconds===3600?8:4))||!String(x.title||'').trim())throw new ApiError(400,"Choose a title, release length and valid movement selections.");
+ const selected=ids.length?checked(await db.from("movement_shots").select("shot_no,direction").eq("artist_id",aid).in("shot_no",ids)):[];
+ if(selected.length!==ids.length)throw new ApiError(400,"All selected movements must belong to this artist.");
+ if(x.audio_id)byMime(await asset(aid,x.audio_id),"audio/");
+ const renderer=x.renderer||"fal";if(!["fal","manual"].includes(renderer))throw new ApiError(400,"Choose a supported editing workflow.");
+ const data={Artist:String(aid),Title:String(x.title).trim().slice(0,120),Format:seconds===3600?"Listening set":"Promo",Seconds:String(seconds),Orientation:seconds===16?"Vertical":"Landscape",BPM:String(selected.find(s=>s.shot_no===ids[0])?.direction?.bpm||120),Status:"Draft",PlanShots:JSON.stringify(ids),PlanAudio:String(x.audio_id||''),PlanRenderer:renderer,PlanQueued:"false"};
+ if(!x.id)return checked(await db.from("studio_records").insert({kind:"Releases",data}).select().single());
+ const release=await releaseRecord(aid,int(x.id));
+ if(release.data.Status!=="Draft")throw new ApiError(409,"Choose a new plan to edit a finished release.");
+ const active=checked(await db.from("artist_jobs").select("id").eq("artist_id",aid).eq("action","Export").eq("details->>release_id",String(x.id)).in("state",["Queued","Submitting","Rendering","Downloading","Storage required"]).limit(1));
+ if(active.length)throw new ApiError(409,"This plan is already rendering.");
+ return releaseUpdate(release,{...release.data,...data},x.rev);
+}
+async function launchCopy(aid:number,id:number,action:string,x:any){
+ const r=await releaseRecord(aid,id);
+ if(action==="save")return releaseUpdate(r,{...r.data,LaunchCopy:JSON.stringify(cleanCopy(x.copy)),CopyModel:String(x.model||"studio-draft").slice(0,40)},x.rev);
+ if(action!=="generate")throw new ApiError(404,"Unknown copy action.");
+ const model=String(x.model||"studio-draft");if(model!=="studio-draft"&&x.confirm!=="GENERATE_COPY")throw new ApiError(400,"Confirm the OpenAI API request.");
+ const a=await artist(aid),audioId=r.data.PlanAudio||r.data.Audio;
+ let music="";if(audioId&&/^[0-9a-f-]{36}$/.test(audioId))music=(await asset(aid,audioId)).filename;
+ return {copy:await generateCopy(model,a.data,r.data,music,String(x.notes||"").slice(0,1000))};
 }
 async function initUpload(aid:number,x:any){
  await workspace(aid);
@@ -133,15 +177,18 @@ async function shotAction(aid:number,i:number,action:string,x:any){
  throw new ApiError(409,"This action is unavailable for the current shot state.");
 }
 async function exportsJob(aid:number,x:any){
- const ids=x.ids,seconds=int(x.seconds,16,3600);
+ const release=await releaseRecord(aid,int(x.plan_id));if(release.data.Status!=="Draft"||release.rev!==Number(x.rev))throw new ApiError(409,"Save your current selections before rendering.");
+ if(release.data.PlanRenderer==="manual")throw new ApiError(409,"Download the saved edit plan and use your external editing workflow.");
+ const ids=JSON.parse(release.data.PlanShots||"[]"),seconds=int(release.data.Seconds,16,3600);
  if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<2||ids.length>Math.floor(seconds/(seconds===3600?8:4))||![16,120,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*0.02))
   throw new ApiError(400,"Select approved footage and confirm the fal composition estimate.");
  await requireFal(await secret("FAL_KEY"));
- const a=byMime(await asset(aid,x.audio_id),"audio/");await mediaUrl(a);
+ if(!release.data.PlanAudio)throw new ApiError(400,"Choose and save a soundtrack before rendering.");
+ const a=byMime(await asset(aid,release.data.PlanAudio),"audio/");await mediaUrl(a);
  const shots=[];
  for(const i of ids){const s=await shot(aid,int(i));if(s.state!=="Approved"||!s.video_asset_id)throw new ApiError(409,"Select approved takes.");const clip=await asset(aid,s.video_asset_id);await mediaUrl(clip);shots.push({shot:i,video_asset_id:clip.id});}
- const d={shots,audio_id:a.id,seconds,title:String(x.title||"New set").slice(0,120),cents:x.cents,postprocess:seconds===16?"vertical":seconds===120?"promo":null};
- return checked(await db.from("artist_jobs").insert({artist_id:aid,action:"Export",details:d,state:"Queued",due_at:now()}).select().single());
+ const d={shots,audio_id:a.id,seconds,title:release.data.Title,cents:x.cents,postprocess:seconds===16?"vertical":seconds===120?"promo":null,delivery:seconds===3600?"YouTube":null};
+ return {id:checked(await db.rpc("queue_saved_release",{p_artist:aid,p_release:release.id,p_rev:release.rev,p_details:d}))};
 }
 Deno.serve(async req=>{
  if(req.method==="OPTIONS")return new Response(null,{headers:cors});
@@ -152,8 +199,12 @@ Deno.serve(async req=>{
   if(path==="")return json(await directory());
   if(path==="/records")return json(await saveRecord(x));
   if(path==="/settings"){
-   if(!["FAL_KEY","ELEVENLABS_API_KEY"].includes(x.name)||!(/^[A-Za-z0-9_.:-]{12,512}$/).test(x.key))throw new ApiError(400,"Enter a valid provider API key.");
+   if(!["FAL_KEY","ELEVENLABS_API_KEY","OPENAI_API_KEY"].includes(x.name)||!(/^[A-Za-z0-9_.:-]{12,512}$/).test(x.key))throw new ApiError(400,"Enter a valid provider API key.");
    if(x.name==="FAL_KEY")await requireFal(x.key);
+   if(x.name==="OPENAI_API_KEY"){
+    const verified=await fetch("https://api.openai.com/v1/models",{headers:{Authorization:"Bearer "+x.key},signal:AbortSignal.timeout(8000)}).catch(()=>null);
+    if(!verified?.ok)throw new ApiError(409,"OpenAI could not verify this API key. Check access to the Models endpoint.");
+   }
    await setSecret(x.name,x.key);return json({ok:true});
   }
   const p=String(path).split("/").filter(Boolean),aid=int(p[0]);
@@ -178,12 +229,16 @@ Deno.serve(async req=>{
   }
   if(p[1]==="shots"&&p.length===4)return json(await shotAction(aid,int(p[2]),p[3],x));
   if(p[1]==="generate"){
-   if(x.confirm!=="GENERATE"||!Array.isArray(x.ids)||!x.ids.length||x.cents!==x.ids.length*128)throw new ApiError(400,"Confirm the selected paid render estimate.");
+   const model=x.model||"h3-max",rate=model==="h3-max"?128:model==="veo-3.1-fast"?80:0;
+   if(!rate||x.confirm!=="GENERATE"||!Array.isArray(x.ids)||!x.ids.length||x.cents!==x.ids.length*rate)throw new ApiError(400,"Confirm the selected paid render estimate.");
    await requireFal(await secret("FAL_KEY"));
-   return json({queued:checked(await db.rpc("queue_workspace_renders",{p_artist:aid,p_shots:x.ids,p_cents:x.cents}))});
+   return json({queued:checked(await db.rpc("queue_workspace_renders",{p_artist:aid,p_shots:x.ids,p_cents:x.cents,p_model:model}))});
   }
+  if(p[1]==="plans")return json(await savePlan(aid,x));
   if(p[1]==="export")return json(await exportsJob(aid,x));
   if(p[1]==="releases"&&p[3]==="website")return json(await websitePublication(aid,int(p[2]),x));
+  if(p[1]==="releases"&&p[3]==="youtube")return json(await saveYouTube(aid,int(p[2]),x));
+  if(p[1]==="releases"&&p[3]==="copy")return json(await launchCopy(aid,int(p[2]),p[4],x));
   if(p[1]==="produce"){
    await workspace(aid);if(!["Music","Voice"].includes(x.action)||x.confirm!=="GENERATE"||!await secret("ELEVENLABS_API_KEY")||typeof x.prompt!=="string"||!x.prompt.length||x.prompt.length>2000)throw new ApiError(400,"Confirm the provider request.");
    if(x.action==="Voice"&&!/^[A-Za-z0-9_-]+$/.test(x.voice_id))throw new ApiError(400,"Enter the voice ID.");

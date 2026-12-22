@@ -1,5 +1,5 @@
 import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now,requireFal} from "../_shared/studio.ts";
-const H3="https://queue.fal.run/minimax/h3-max/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose",SCALE="https://queue.fal.run/fal-ai/workflow-utilities/scale-video";
+const H3="https://queue.fal.run/minimax/h3-max/image-to-video",VEO="https://queue.fal.run/fal-ai/veo3.1/fast/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose",SCALE="https://queue.fal.run/fal-ai/workflow-utilities/scale-video";
 const safeError=(e:any)=>e instanceof ApiError?e.message:"The cloud worker could not complete this step.";
 async function fail(j:any,message:string,requestRejected=false){
  await jobChange(j.id,j.action==="Movement"&&!requestRejected?"Check provider":"Failed",{result_message:message});
@@ -27,11 +27,26 @@ async function resultBytes(url:string){
  const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
  return bytes.buffer;
 }
+async function finishRelease(j:any,d:any,a:any=null){
+ let release=d.release_id?checked(await db.from("studio_records").select("*").eq("id",d.release_id).eq("artist_id",j.artist_id).eq("kind","Releases").single()):null;
+ const data={...release?.data,Artist:String(j.artist_id),Title:String(d.title||"New set"),Format:d.seconds===3600?"Listening set":"Promo",Seconds:String(d.seconds),Orientation:d.postprocess==="vertical"?"Vertical":"Landscape",BPM:release?.data?.BPM||"120",Status:release?.data?.Status==="Approved"?"Approved":"Review",Audio:d.audio_id,PlanQueued:"false",MasterReady:"true"};
+ if(a)data.Video=a.id;
+ if(!release){release=checked(await db.from("studio_records").insert({kind:"Releases",data}).select().single());await jobChange(j.id,"Downloading",{details:{...d,release_id:release.id}});}
+ else release=checked(await db.from("studio_records").update({data}).eq("id",release.id).eq("rev",release.rev).select().single());
+ const links=[{artist_id:j.artist_id,release_id:release.id,asset_id:d.audio_id,purpose:"audio"}];
+ if(a)links.push({artist_id:j.artist_id,release_id:release.id,asset_id:a.id,purpose:"video"});
+ checked(await db.from("release_assets").upsert(links,{onConflict:"release_id,asset_id"}));
+ return release;
+}
 async function attachOutput(j:any,url:string){
  const d={...j.details,provider_output:providerUrl(url),result_asset_id:j.details.result_asset_id||crypto.randomUUID()};
  j=await jobChange(j.id,"Downloading",{details:d,result_message:"Saving and verifying the provider output."});
  if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Downloading");
  try{
+  if(j.action==="Export"&&d.seconds===3600&&d.delivery==="YouTube"){
+   const release=await finishRelease(j,d);
+   await jobChange(j.id,"Done",{details:{...d,release_id:release.id},result_message:"Premiere master ready to download. Upload to YouTube and attach the video link to this release."});return;
+  }
   const existing=checked(await db.from("artist_assets").select("*").eq("id",d.result_asset_id).maybeSingle());
   const bytes=existing?null:await resultBytes(url);
   const role=j.action==="Movement"?"Movement clip":d.seconds===3600?"Set":"Promo";
@@ -39,17 +54,12 @@ async function attachOutput(j:any,url:string){
   const a=existing||await backupBytes(j.artist_id,role,filename,"video/mp4",bytes!,undefined,d.result_asset_id);
   if(j.action==="Movement"){
     await shotChange(j.artist_id,j.shot_no,"Review",{video_asset_id:a.id,issue:null});
-  }else{
-    let release=j.details.release_id?checked(await db.from("studio_records").select("*").eq("id",j.details.release_id).single()):null;
-    if(!release){
-      const data={Artist:String(j.artist_id),Title:String(d.title||"New set"),Format:d.seconds===3600?"Listening set":"Promo",Seconds:String(d.seconds),Orientation:d.postprocess==="vertical"?"Vertical":"Landscape",BPM:"120",Status:"Review",Video:a.id,Audio:d.audio_id};
-      release=checked(await db.from("studio_records").insert({kind:"Releases",data}).select().single());
-      j=await jobChange(j.id,"Downloading",{details:{...d,release_id:release.id}});
-    }
-    checked(await db.from("release_assets").upsert([{artist_id:j.artist_id,release_id:release.id,asset_id:a.id,purpose:"video"},{artist_id:j.artist_id,release_id:release.id,asset_id:d.audio_id,purpose:"audio"}],{onConflict:"release_id,asset_id"}));
-  }
+  }else{const release=await finishRelease(j,d,a);j=await jobChange(j.id,"Downloading",{details:{...d,release_id:release.id}});}
   await jobChange(j.id,"Done",{result_asset_id:a.id,result_message:"Cloud backup verified."});
- }catch(e){await pauseStorage(j,safeError(e)+" The render itself will not be charged again on backup retry.");}
+ }catch(e){
+  if(j.action==="Export"&&d.delivery==="YouTube")await jobChange(j.id,"Downloading",{result_message:safeError(e)+" Retrying release record only."});
+  else await pauseStorage(j,safeError(e)+" The render itself will not be charged again on backup retry.");
+ }
 }
 async function submitVisual(j:any,key:string){
  if(j.action==="Movement"&&await bytesUsed()+18_000_000>limit){
@@ -59,7 +69,10 @@ async function submitVisual(j:any,key:string){
  let body:any, endpoint:string;
  if(j.action==="Movement"){
   const frame=await asset(j.artist_id,j.details.frame_asset_id);
-  body={image_url:await mediaUrl(frame,21600),prompt:j.details.prompt,duration:8,resolution:"1080P"};endpoint=H3;
+  if(j.details.model==="veo-3.1-fast"){
+   if(Number(frame.bytes)>8_000_000){await fail(j,"Veo requires an opening image below 8 MB. No render was submitted.",true);return;}
+   body={image_url:await mediaUrl(frame,21600),prompt:j.details.prompt,duration:"8s",resolution:"1080p",aspect_ratio:"16:9",generate_audio:false};endpoint=VEO;
+  }else{body={image_url:await mediaUrl(frame,21600),prompt:j.details.prompt,duration:8,resolution:"1080P"};endpoint=H3;}
  }else{
   const d=j.details,seconds=d.seconds,videoUrls=await Promise.all(d.shots.map(async(s:any)=>mediaUrl(await asset(j.artist_id,s.video_asset_id),21600)));
   const audio=await mediaUrl(await asset(j.artist_id,d.audio_id),21600);

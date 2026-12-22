@@ -7,6 +7,8 @@ const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
 const artistHref=artist=>'/artist/?id='+encodeURIComponent(artist.slug)
 const duration=seconds=>seconds===3600?'1 hour':seconds>=60?`${Math.floor(seconds/60)} min`:`${seconds} sec`
 const releaseOrder=r=>r.seconds===16?0:r.seconds===120?1:2
+const youtubeId=r=>/^[A-Za-z0-9_-]{11}$/.test(r.youtubeId||'')?r.youtubeId:null
+const thumbnail=id=>'https://i.ytimg.com/vi/'+id+'/hqdefault.jpg'
 const number=n=>String(n).padStart(2,'0')
 function element(tag,cls,text){
   const node=document.createElement(tag)
@@ -34,17 +36,18 @@ function animate(){
   document.querySelectorAll('[data-reveal]').forEach(node=>observer.observe(node))
 }
 function player(syncMotion){
-  const dialog=$('performance-dialog'),video=$('performance-player')
+  const dialog=$('performance-dialog'),video=$('performance-player'),embed=$('youtube-player'),watch=$('youtube-watch')
   $('close-performance').addEventListener('click',()=>dialog.close())
   dialog.addEventListener('close',()=>{
     video.pause()
     video.removeAttribute('src')
     video.load()
+    embed.replaceChildren();embed.hidden=true;watch.hidden=true
     syncMotion()
   })
   dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()})
   video.addEventListener('error',()=>{
-    $('player-status').textContent='This playback link is unavailable. Refresh the page for the latest releases.'
+    if(!video.hidden&&video.getAttribute('src'))$('player-status').textContent='This playback link is unavailable. Refresh the page for the latest releases.'
   })
   return (release,artist)=>{
     $('player-status').textContent=''
@@ -52,9 +55,13 @@ function player(syncMotion){
     $('dialog-artist').textContent=artist.name+' · '+duration(release.seconds)
     dialog.showModal()
     syncMotion()
-    video.src=release.url
-    video.muted=false
-    video.play().catch(()=>{/* Native playback controls remain available. */})
+    const id=youtubeId(release)
+    video.hidden=!!id;embed.hidden=!id;watch.hidden=!id
+    if(id){
+      const frame=element('iframe');frame.title=release.title+' on YouTube';frame.src='https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&rel=0';frame.allow='autoplay; fullscreen; encrypted-media; picture-in-picture';frame.allowFullscreen=true;frame.referrerPolicy='strict-origin-when-cross-origin'
+      embed.replaceChildren(frame);watch.href='https://www.youtube.com/watch?v='+id
+      if(release.premiereAt&&Date.parse(release.premiereAt)>Date.now())$('player-status').textContent='Premieres '+new Date(release.premiereAt).toLocaleString()
+    }else{video.src=release.url;video.muted=false;video.play().catch(()=>{/* Native playback controls remain available. */})}
   }
 }
 function releaseCard(release,artist,open){
@@ -62,7 +69,8 @@ function releaseCard(release,artist,open){
   visual.type='button'
   visual.setAttribute('aria-label','Watch '+release.title+' by '+artist.name)
   visual.style.setProperty('--ink',ink(artist.id))
-  const preview=element('video')
+  const id=youtubeId(release),preview=element(id?'img':'video')
+  if(id){preview.alt='';preview.loading='lazy';preview.src=thumbnail(id)}else{
   preview.muted=true
   preview.playsInline=true
   preview.preload='metadata'
@@ -74,11 +82,13 @@ function releaseCard(release,artist,open){
     observer.disconnect()
   },{rootMargin:'300px'})
   observer.observe(visual)
+  }
   const tag=release.seconds===16?'Short':release.seconds===120?'Promo':'Session'
   visual.append(preview,element('span','release-tags',tag+' · '+duration(release.seconds)),element('span','play-circle','▶'))
   visual.addEventListener('click',()=>open(release,artist))
   const info=element('div','release-info'),copy=element('div')
   copy.append(element('h3','',release.title),element('p','',[artist.name,artist.genre].filter(Boolean).join(' · ')))
+  if(release.premiereAt&&Date.parse(release.premiereAt)>Date.now())copy.append(element('p','','Premiere · '+new Date(release.premiereAt).toLocaleString()))
   const link=element('a','','Artist ↗')
   link.href=artistHref(artist)
   info.append(copy,link)
@@ -174,10 +184,11 @@ function createBooth(mode){
     motion.removeAttribute('src')
     motion.removeAttribute('poster')
     if(artist.slug==='sol-vale')motion.poster='/sol.png'
-    autoPreview=Boolean(release&&release.format==='Promo'&&release.seconds<=120)
-    if(release)motion.src=release.url
+    autoPreview=Boolean(release?.url&&release.format==='Promo'&&release.seconds<=120)
+    if(release?.url)motion.src=release.url
+    else if(release&&youtubeId(release))motion.poster=thumbnail(youtubeId(release))
     motion.load()
-    hero.classList.toggle('with-media',Boolean(release||motion.poster))
+    hero.classList.toggle('with-media',Boolean(release?.url||motion.poster))
     hero.classList.toggle('portrait-video',release?.orientation==='vertical')
     motion.onerror=()=>hero.classList.remove('with-media')
     if(!paused&&!reduceMotion.matches)gsap.fromTo('.hero-media',{opacity:.5},{opacity:1,duration:.55,overwrite:true})

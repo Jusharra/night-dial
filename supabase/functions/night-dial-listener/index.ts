@@ -1,4 +1,4 @@
-import {db,checked,publicReleaseKind} from "../_shared/studio.ts";
+import {db,checked,publicReleaseKind,youtubeId} from "../_shared/studio.ts";
 
 const headers={"Content-Type":"application/json","Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET,OPTIONS","Cache-Control":"public, max-age=60"};
 const respond=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers});
@@ -18,14 +18,15 @@ Deno.serve(async request=>{
   const assetIds=links.map(l=>l.asset_id);
   const assets=assetIds.length?checked(await db.from("artist_assets").select("id,artist_id,mime,backup_state,storage_parts").in("id",assetIds)):[];
   const media=await Promise.all(published.map(async r=>{
+   const youtube=youtubeId(r.data.YouTubeId);
    const link=links.find(l=>l.release_id===r.id&&l.artist_id===r.artist_id);
    const a=assets.find(a=>a.id===link?.asset_id&&a.artist_id===r.artist_id);
-   if(!a||a.mime!=="video/mp4"||a.backup_state!=="BackedUp"||a.storage_parts?.length!==1)return null;
-   const p=a.storage_parts[0];
-   if(p.bucket!=="studio-assets")return null;
-   const signed=await db.storage.from(p.bucket).createSignedUrl(p.key,3600);
-   if(signed.error||!signed.data?.signedUrl)return null;
-   return {id:r.id,artistId:r.artist_id,title:r.data.Title,format:r.data.Format,seconds:Number(r.data.Seconds),orientation:r.data.Orientation==="Vertical"?"vertical":"landscape",publishedAt:r.data.WebsitePublishedAt,url:signed.data.signedUrl};
+   let url:string|null=null;
+   if(a?.mime==="video/mp4"&&a.backup_state==="BackedUp"&&a.storage_parts?.length===1&&a.storage_parts[0].bucket==="studio-assets"){
+    const p=a.storage_parts[0],signed=await db.storage.from(p.bucket).createSignedUrl(p.key,3600);url=signed.data?.signedUrl||null;
+   }
+   if(!youtube&&!url)return null;
+   return {id:r.id,artistId:r.artist_id,title:r.data.Title,format:r.data.Format,seconds:Number(r.data.Seconds),orientation:r.data.Orientation==="Vertical"?"vertical":"landscape",publishedAt:r.data.WebsitePublishedAt,url,youtubeId:youtube,premiereAt:youtube&&Number.isFinite(Date.parse(r.data.PremiereAt))?r.data.PremiereAt:null};
   }));
   const available=media.filter(m=>m!==null).sort((a,b)=>String(b.publishedAt).localeCompare(String(a.publishedAt)));
   const artists=checked(artistRows).filter(a=>a.id<=5||available.some(m=>m.artistId===a.id)).map(a=>({
