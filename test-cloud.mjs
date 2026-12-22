@@ -6,7 +6,7 @@ try {
   await db.exec(`
     create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth; create schema storage;
-    create table auth.users(id uuid,email text,email_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz);
+    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz);
     create function auth.uid() returns uuid language sql as $$select current_setting('test.uid')::uuid$$;
     create table storage.buckets(id text,name text,public boolean,allowed_mime_types text[]);
     create table storage.objects(bucket_id text,name text,metadata jsonb default '{}');
@@ -58,6 +58,15 @@ try {
   await db.exec("reset role; set role service_role")
   assert.equal((await db.query("select public.queue_workspace_renders(1,array[1],128) as queued")).rows[0].queued,1)
   await assert.rejects(db.query("select public.queue_workspace_renders(1,array[1],128)"),/not ready|already have a job/)
+  await db.exec("reset role")
+  await db.exec(readFileSync('supabase/migrations/20261222034025_stable_owner_identity.sql','utf8').replace(/^\uFEFF/,''))
+  await db.exec("update auth.users set email='updated-owner@example.org' where id='"+owner+"'")
+  const ownerEmail=await db.query("select email from night_private.owner")
+  assert.equal(ownerEmail.rows[0].email,'updated-owner@example.org')
+  await db.exec("set role authenticated;set test.uid='"+owner+"'")
+  assert.ok(await count()>0)
+  await db.exec("set test.uid='"+other+"'")
+  assert.equal(await count(),0)
   await db.exec("reset role")
   console.log('PASS: migration, anonymous, non-owner, unconfirmed owner, storage, revisions, history, license, rights and duration')
 } finally {await db.close()}

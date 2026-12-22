@@ -111,8 +111,13 @@ async function produceAudio(j:any,key:string){
 }
 Deno.serve(async req=>{
  if(req.method!=="POST")return json({error:"Use POST."},405);
- const supplied=req.headers.get("x-night-dial-worker"),expected=await secret("WORKER_TOKEN").catch(()=>null);
- if(!expected||supplied!==expected)return json({error:"Worker authentication required."},401);
+ const stamp=req.headers.get("x-night-dial-timestamp")||"",signature=req.headers.get("x-night-dial-signature")||"";
+ const expected=await secret("WORKER_TOKEN").catch(()=>null);
+ if(!expected||!/^\d{10,12}$/.test(stamp)||Math.abs(Date.now()/1000-Number(stamp))>120||!(/^[0-9a-f]{64}$/).test(signature))
+   return json({error:"Worker authentication required."},401);
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(expected),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+ const bytes=new Uint8Array(signature.match(/../g)!.map(x=>parseInt(x,16)));
+ if(!await crypto.subtle.verify("HMAC",key,bytes,new TextEncoder().encode(stamp)))return json({error:"Worker authentication required."},401);
  const claimed=checked(await db.rpc("studio_claim_worker"));if(!claimed)return json({status:"busy"});
  try{
   const jobs=checked(await db.from("artist_jobs").select("*").in("action",["Movement","Export","Music","Voice"]).in("state",["Submitting","Rendering","Downloading","Queued"]).lte("due_at",now()).order("id").limit(45));

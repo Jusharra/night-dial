@@ -3,14 +3,17 @@ project_id = "night-dial"
 [auth]
 enabled = true
 site_url = "https://nightdial.netlify.app"
-additional_redirect_urls = ["https://nightdial.netlify.app/admin/", "http://127.0.0.1:4319/admin/"]
+additional_redirect_urls = ["https://nightdial.netlify.app/admin/", "https://nightdial.netlify.app/admin/reset/", "http://127.0.0.1:4319/admin/"]
 enable_signup = false
 enable_anonymous_sign_ins = false
+minimum_password_length = 12
 
 [auth.email]
 enable_signup = true
 enable_confirmations = true
 double_confirm_changes = true
+require_current_password = true
+secure_password_change = true
 max_frequency = "1m"
 otp_length = 8
 

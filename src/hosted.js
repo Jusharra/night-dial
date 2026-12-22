@@ -1,8 +1,8 @@
 import {createClient} from '@supabase/supabase-js'
 import {mountWorkspace} from './workspace.js'
 
-const url=import.meta.env.PUBLIC_SUPABASE_URL||'https://cfftjhiftudddynelabb.supabase.co'
-const key=import.meta.env.PUBLIC_SUPABASE_PUBLISHABLE_KEY||'sb_publishable_-z4dFe9NoDEzuMyuqDEmAg_Dai2YDdH'
+import {supabaseUrl as url,supabaseKey as key,validatePassword} from './hosted-auth.js'
+
 const $=id=>document.getElementById(id)
 const active=new Map()
 if(!url||!key?.startsWith('sb_publishable_')){
@@ -60,25 +60,50 @@ if(!url||!key?.startsWith('sb_publishable_')){
    const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=parts.filename;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
  }
  async function signOut(){await client.auth.signOut({scope:'local'});location.replace('/admin/')}
+ let mounted=false
  async function enter(){
    const {data:{session}}=await client.auth.getSession()
    if(!session){$('loginPane').hidden=false;return}
    try{
      await call('')
+     const {data:{user},error}=await client.auth.getUser()
+     if(error||!user)throw Error('Sign in with your owner account.')
      $('loginPane').hidden=true;$('hostedShell').hidden=false
-     mountWorkspace({api,mediaUrl:id=>active.get(id)?.url||'',download,signOut})
+     if(mounted)return
+     mounted=true
+     const profile={email:user.email}
+     async function verifyCurrentPassword(password){
+       const current=await client.auth.getUser()
+       if(current.error||!current.data.user?.email)throw Error('Sign in again.')
+       const {error}=await client.auth.signInWithPassword({email:current.data.user.email,password})
+       if(error)throw Error('Current password is incorrect.')
+     }
+     async function updateEmail(email,currentPassword){
+       await verifyCurrentPassword(currentPassword)
+       const {error}=await client.auth.updateUser({email},{emailRedirectTo:location.origin+'/admin/'})
+       if(error)throw error
+       return 'Confirm the email change using the messages sent to your current and new addresses. Your artist workspaces stay connected to your account.'
+     }
+     async function updatePassword(currentPassword,password,confirm){
+       validatePassword(password,confirm)
+       await verifyCurrentPassword(currentPassword)
+       const {error}=await client.auth.updateUser({password,current_password:currentPassword})
+       if(error)throw error
+       return 'Password updated successfully.'
+     }
+     mountWorkspace({api,mediaUrl:id=>active.get(id)?.url||'',download,signOut,profile,updateEmail,updatePassword})
    }catch(err){
      await client.auth.signOut({scope:'local'});$('loginPane').hidden=false;$('loginStatus').textContent=err.message
    }
  }
  $('ownerLogin').onsubmit=async event=>{
-   event.preventDefault();$('emailSubmit').disabled=true;$('loginStatus').textContent='Sending secure link…'
+   event.preventDefault();$('emailSubmit').disabled=true;$('loginStatus').textContent='Signing in…'
    try{
-     const email=new FormData(event.currentTarget).get('email').trim()
-     const {error}=await client.auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:location.origin+'/admin/'}})
-     if(error)throw error
-     $('loginStatus').textContent='Check your inbox for the sign-in link. Open it on any device.'
-   }catch(err){$('loginStatus').textContent=err.message+' Check your authorized owner email.'}finally{$('emailSubmit').disabled=false}
+     const data=new FormData(event.currentTarget)
+     const {error}=await client.auth.signInWithPassword({email:String(data.get('email')).trim(),password:String(data.get('password'))})
+     if(error)throw Error('Sign-in failed. Check your email and password, or reset your password if this is your first sign-in.')
+     await enter()
+   }catch(err){$('loginStatus').textContent=err.message}finally{$('emailSubmit').disabled=false}
  }
  enter().catch(err=>{$('loginStatus').textContent=err.message;$('loginPane').hidden=false})
 }

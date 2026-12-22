@@ -187,7 +187,7 @@ export function mountWorkspace(transport={}){
  }
  function settings(){
    const connections=[['fal video','FAL_KEY',directory.fal,'Generate cinematic movement clips from a reference frame.'],['ElevenLabs','ELEVENLABS_API_KEY',directory.eleven,'Generate preview music and voice when needed.'],['YouTube RTMP','YOUTUBE_RTMP_URL',directory.connected.includes('YouTube'),'Send approved scheduled streams to YouTube.'],['Twitch RTMP','TWITCH_RTMP_URL',directory.connected.includes('Twitch'),'Send approved scheduled streams to Twitch.']]
-   return title('Owner preferences','Settings','Your production connections and private storage.')+'<div class="panel"><div class="row"><h2>Supabase storage</h2>'+status('Connected')+'</div><p>'+size(directory.bytes)+' used of 1 GB · Free plan</p><div class="storage-track" style="margin:15px 0"><i style="width:'+Math.min(100,100*directory.bytes/directory.limit)+'%"></i></div><p>New takes are uploaded and verified automatically. Outputs exceeding the free storage allowance remain available from the provider for download and backup retry while the provider URL is valid.</p></div><div class="section-title"><h2>Provider connections</h2></div><div class="two">'+connections.filter(c=>!directory.hosted||!c[1].endsWith('_RTMP_URL')).map(([label,key,connected,description])=>'<div class="panel"><div class="row"><h3>'+e(label)+'</h3>'+badge(connected?'Key saved':'Not connected',connected?'':'neutral')+'</div><p style="margin:12px 0">'+e(description)+'</p>'+button(connected?'Update connection':'Connect','connect:'+key,'small')+'</div>').join('')+'</div>'
+   return title('Owner preferences','Settings','Manage your account, provider connections and private storage.')+(transport.profile?'<div class="panel" style="margin-bottom:18px"><div class="row"><div><h2>My profile</h2><p>Owner account · '+e(transport.profile.email)+'</p></div>'+status('Owner')+'</div><div class="actions" style="margin-top:16px">'+button('Change email','change-email','small')+button('Change password','change-password','small')+aHref('Reset password','/admin/reset/','button small')+'</div></div>':'')+'<div class="panel"><div class="row"><h2>Supabase storage</h2>'+status('Connected')+'</div><p>'+size(directory.bytes)+' used of 1 GB · Free plan</p><div class="storage-track" style="margin:15px 0"><i style="width:'+Math.min(100,100*directory.bytes/directory.limit)+'%"></i></div><p>New takes are uploaded and verified automatically. Outputs exceeding the free storage allowance remain available from the provider for download and backup retry while the provider URL is valid.</p></div><div class="section-title"><h2>Provider connections</h2></div><div class="two">'+connections.filter(c=>!directory.hosted||!c[1].endsWith('_RTMP_URL')).map(([label,key,connected,description])=>'<div class="panel"><div class="row"><h3>'+e(label)+'</h3>'+badge(connected?'Key saved':'Not connected',connected?'':'neutral')+'</div><p style="margin:12px 0">'+e(description)+'</p>'+button(connected?'Update connection':'Connect','connect:'+key,'small')+'</div>').join('')+'</div>'
  }
  function paint(){
    stopStage()
@@ -342,6 +342,18 @@ export function mountWorkspace(transport={}){
    if(action==='download'&&transport.download)return transport.download(arg).catch(err=>notify(err.message,true))
    if(action==='retry-job')return act(()=>api('/'+artistId()+'/jobs/'+arg+'/retry',{}),'Backup retry queued; no new render requested')
    if(action==='cancel-job'&&confirm('Cancel this queued or running job?'))return act(()=>api('/'+artistId()+'/jobs/'+arg+'/cancel',{}),'Job cancelled')
+   if(action==='change-email'&&transport.updateEmail){
+     return modalForm('Change your email',field('New email address','email','','email',true)+field('Current password','current','','password',true)+'<p>Confirm the change using the messages sent to the current and new email addresses.</p>','Send confirmation links',async fd=>{
+       const email=String(fd.get('email')).trim(),current=String(fd.get('current'))
+       if(email.toLowerCase()===transport.profile.email.toLowerCase())throw Error('Enter a different email address.')
+       return transport.updateEmail(email,current)
+     })
+   }
+   if(action==='change-password'&&transport.updatePassword){
+     return modalForm('Change your password',field('Current password','current','','password',true)+field('New password (12+ characters)','password','','password',true)+field('Confirm new password','confirm','','password',true),'Update password',async fd=>{
+       return transport.updatePassword(String(fd.get('current')),String(fd.get('password')),String(fd.get('confirm')))
+     })
+   }
    if(action==='connect'){
      return modalForm('Provider connection',field('Key or RTMP URL','key','','password',true)+'<p>Saved securely on the production backend, never exposed to browser code.</p>','Save connection',async fd=>{await api('/settings',{name:arg,key:fd.get('key')});return 'Connection saved'})
    }

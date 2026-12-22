@@ -172,8 +172,6 @@ def attach_review(aid, i, output, job=None):
 
 
 def start_login(email):
-    if email.strip().lower() != os.getenv('NIGHT_DIAL_OWNER_EMAIL', '').lower():
-        raise cloud.CloudError(403, 'Use the authorized Night Dial owner email.')
     cloud.request('/auth/v1/otp?redirect_to=http%3A%2F%2F127.0.0.1%3A4319%2Fadmin%2F',
                   {'email': email.strip().lower(), 'create_user': False}, 'POST', public=True)
 
@@ -182,7 +180,7 @@ def verify_login(token):
     if not isinstance(token, str) or len(token) > 8192:
         raise cloud.CloudError(401, 'Invalid sign-in.')
     user = cloud.request('/auth/v1/user', user_token=token)
-    if user.get('email', '').lower() != os.getenv('NIGHT_DIAL_OWNER_EMAIL', '').lower() or not user.get('email_confirmed_at'):
+    if not user.get('email_confirmed_at'):
         raise cloud.CloudError(403, 'This account is not the authorized owner.')
     if not cloud.request('/rest/v1/artist_workspaces?select=artist_id&limit=1', user_token=token):
         raise cloud.CloudError(403, 'This account has no Night Dial workspace rights.')
