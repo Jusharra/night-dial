@@ -63,7 +63,9 @@ async function submitVisual(j:any,key:string){
  }else{
   const d=j.details,seconds=d.seconds,videoUrls=await Promise.all(d.shots.map(async(s:any)=>mediaUrl(await asset(j.artist_id,s.video_asset_id),21600)));
   const audio=await mediaUrl(await asset(j.artist_id,d.audio_id),21600);
-  const frames=Array.from({length:Math.ceil(seconds/8)},(_,i)=>({timestamp:i*8000,duration:Math.min(8000,seconds*1000-i*8000),url:videoUrls[i%videoUrls.length]}));
+  // Use shorter beat-aligned cuts when a promo has more selected takes.
+  const cutSeconds=seconds<3600&&videoUrls.length>Math.ceil(seconds/8)?4:8;
+  const frames=Array.from({length:Math.ceil(seconds/cutSeconds)},(_,i)=>({timestamp:i*cutSeconds*1000,duration:Math.min(cutSeconds*1000,seconds*1000-i*cutSeconds*1000),url:videoUrls[i%videoUrls.length]}));
   body={tracks:[{id:"performance",type:"video",keyframes:frames},{id:"soundtrack",type:"audio",keyframes:[{timestamp:0,duration:seconds*1000,url:audio}]}]};endpoint=COMPOSE;
  }
  // Claim before submitting. A timeout or interrupted submission never causes

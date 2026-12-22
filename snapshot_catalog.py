@@ -6,6 +6,9 @@ from pathlib import Path
 
 backup=Path(sys.argv[1])
 manifest=json.loads((backup/'manifest.json').read_text(encoding='utf8'))
+# The owner discarded the provisional two-camera hour. Retain its source
+# takes and soundtrack, but never restore its deleted output as a release.
+manifest=[asset for asset in manifest if asset['source_path']!='private/sol-take/After-Hours-Sol-Vale.mp4']
 by_path={asset['source_path']:asset for asset in manifest}
 def sql(value):
     if value is None:
@@ -49,7 +52,6 @@ with sqlite3.connect(backup/'studio.db') as db:
 releases=[
     ('Last Train','Promo','128',{'video':'renders/last-train.mp4','audio':'renders/mix.wav','artwork':'renders/last-train.jpg'}),
     ('Last Train — teaser','Promo','16',{'video':'renders/teaser.mp4','artwork':'renders/teaser.jpg'}),
-    ('After Hours','Listening set','3600',{'video':'private/sol-take/After-Hours-Sol-Vale.mp4','audio':'renders/after-hours.mp3','edit timeline':'private/sol-take/After-Hours-Sol-Vale.csv'}),
     ('After Hours — preview','Promo','48',{'video':'private/sol-take/After-Hours-preview.mp4'})
 ]
 for title,form,seconds,assets in releases:

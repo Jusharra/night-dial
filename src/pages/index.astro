@@ -1,59 +1,36 @@
 ---
-const artists=[['Sol Vale','After Hours','Deep house'],['Moss Reed','Window Seat','Jazz beats'],['Ivy Relay','Shift Change','Broken beats'],['Oren Clay','Long Table','Percussive soul'],['Nia Prism','First Light','Synth funk']]
+import PublicLayout from '../PublicLayout.astro'
+const artists=[['Sol Vale','sol-vale','Last Train','Deep house'],['Moss Reed','moss-reed','Window Seat','Jazz beats'],['Ivy Relay','ivy-relay','Shift Change','Broken beats'],['Oren Clay','oren-clay','Long Table','Percussive soul'],['Nia Prism','nia-prism','First Light','Synth funk']]
 ---
-<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width"/><title>Night Dial — After-Hours Radio</title></head>
-<body>
-<header><b>◉ NIGHT DIAL</b><nav><a href="#residents">Residents</a><a href="#rooms">Venues</a><a href="/admin/">Owner login</a></nav><small>● &nbsp; RADIO 001</small></header>
-<main><canvas aria-hidden="true"></canvas>
-<section><small>01 / 05　 •　 SOL VALE　 /　 120 BPM</small>
-<h1>After<br/>Hours<span>.</span></h1><p>Deep house for the ride home.</p>
-<button id="play">▶　Play set</button> <button id="watch">Last Train promo ↗</button>
-</section>
-<div class="bar"><time>00:00</time><input aria-label="Seek" type="range" min="0" max="3600" value="0"/><time>60:00</time></div>
-</main>
-<article id="residents"><small>THE RESIDENTS　 /　 VIRTUAL DJ SERIES</small>
-<h2>Five DJs, one dial<span>.</span></h2>
-{artists.map(([name,show,genre],i)=><div class="line"><small>0{i+1}</small><b>{name}</b><em>{show}</em><span>{genre}</span>{i?<small>IN DEVELOPMENT</small>:<a href="#">Listen ↑</a>}</div>)}
-</article>
-<article id="rooms"><small>FOR VENUES</small><h2>Give the room a sound.</h2><p>Preview Last Train for your café, gallery or listening lounge. Commercial playback requires a separate agreement.</p><a href="/media/teaser.mp4">Watch the 16-second cut ↗</a></article>
-<audio src="/media/after-hours.mp3" preload="none"></audio><dialog><button id="close">Close ×</button><video controls playsinline preload="metadata" src="/media/last-train.mp4"></video></dialog>
+<PublicLayout title="Night Dial — Virtual DJs, real rhythm">
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-media" aria-hidden="true"><video id="hero-motion" muted playsinline loop preload="metadata" poster="/sol.png"></video></div>
+      <div class="hero-shade"></div><div class="dial-orbit" aria-hidden="true"><canvas id="dial-canvas"></canvas><i></i><i></i><i></i></div>
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="signal-dot"></span> Independent virtual radio</p>
+        <h1 id="hero-title">The night<br/>has a <em>sound.</em></h1>
+        <p class="intro">A new frequency for music, movement and culture. Meet the virtual DJs bringing original sounds to screens and rooms around the world.</p>
+        <div class="hero-actions"><button id="watch-feature" class="primary" disabled>Watch Last Train promo <span>▶</span></button><a class="text-link" href="#residents">Meet the residents <span>↘</span></a></div>
+        <p id="catalog-status" class="sr-only" role="status">Loading published performances.</p>
+      </div>
+      <div class="now-playing"><div class="equalizer" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div><small>Featured performance</small><strong id="featured-name">Sol Vale · Last Train</strong></div><span class="duration" id="featured-duration">16 sec</span><button id="motion-toggle" class="motion-button" aria-label="Pause background motion" hidden>Ⅱ</button></div>
+    </section>
+    <section class="chapters section-padding" id="performances">
+      <div class="section-heading" data-reveal><div><p class="eyebrow">On the dial</p><h2>Press play<span>.</span></h2></div><p>Watch the latest released performances, short films and previews from our resident DJs.</p></div>
+      <div id="release-grid" class="release-grid" aria-live="polite"><div class="release-placeholder"><p>Connecting to the release catalog…</p></div></div>
+    </section>
+    <section class="residents section-padding" id="residents">
+      <div class="section-heading" data-reveal><div><p class="eyebrow">Resident collective</p><h2>Different voices.<br/>One frequency<span>.</span></h2></div><p>Different rooms, different rhythms. Each artist has a world of their own.</p></div>
+      <div id="artist-roster" class="artist-roster">
+        {artists.map(([name,slug,show,genre],i)=><a class="artist-row" href={'/artist/?id='+slug}><span class="artist-count">0{i+1}</span><span class="artist-avatar" style={`--artist-hue:${i*52+16}`}><b>{name.split(' ').map(s=>s[0]).join('')}</b></span><strong>{name}</strong><span class="artist-show">{show}</span><span class="artist-genre">{genre}</span><span class="artist-arrow">↗</span></a>)}
+      </div>
+    </section>
+    <section class="venue-feature section-padding" id="rooms" data-reveal><div class="vinyl" aria-hidden="true"><span></span></div><div><p class="eyebrow">Night Dial for spaces</p><h2>Give the room<br/>a sound<span>.</span></h2><p>Original DJ programming and cinematic virtual performances for cafés, listening lounges, galleries and events.</p><a class="primary" href="/venues/">Explore venues & licensing <span>↗</span></a></div></section>
+  </main>
+  <dialog id="performance-dialog" class="performance-dialog"><div class="dialog-header"><div><p class="eyebrow" id="dialog-artist">Night Dial</p><h2 id="dialog-title">Performance</h2></div><button id="close-performance" class="round-button" aria-label="Close performance">×</button></div><video id="performance-player" controls playsinline preload="metadata"></video></dialog>
+</PublicLayout>
 <script>
-import * as THREE from 'three'
-import {gsap} from 'gsap'
-const promo=document.querySelector('video')!,video=document.querySelector('audio')!, play=document.querySelector('#play')!, dialog=document.querySelector('dialog')!, seek=document.querySelector('input')!
-play.addEventListener('click',()=>video.paused?video.play():video.pause())
-video.onplay=()=>play.textContent='Ⅱ　Pause set'
-video.onpause=()=>play.textContent='▶　Play set'
-video.ontimeupdate=()=>{
- const t=Math.floor(video.currentTime)
- seek.value=String(t)
- document.querySelector('time')!.textContent=String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')
-}
-seek.oninput=()=>video.currentTime=Number(seek.value)
-document.querySelector('#watch')!.addEventListener('click',()=>{video.pause();dialog.showModal();promo.play()})
-document.querySelector('#close')!.addEventListener('click',()=>{promo.pause();dialog.close()})
-dialog.addEventListener('close',()=>promo.pause())
-if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
- gsap.from('section>*',{opacity:0,y:24,duration:.85,stagger:.1})
- const canvas=document.querySelector('canvas')!
- if(canvas.getContext('webgl2')){
- const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true})
- const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(44,1,.1,50)
- camera.position.z=6
- const rings=new THREE.Group()
- scene.add(rings)
- for(let i=0;i<22;i++){
- const ring=new THREE.Mesh(new THREE.TorusGeometry(1.6+i*.038,.004,5,150),new THREE.MeshBasicMaterial({color:0xff982e,transparent:true,opacity:.46-i*.018}))
- ring.rotation.x=i*.035; rings.add(ring)
- }
- function resize(){renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);camera.aspect=canvas.clientWidth/canvas.clientHeight;camera.updateProjectionMatrix();rings.position.x=camera.aspect*1.02}
- resize();window.addEventListener('resize',resize)
- window.addEventListener('pointermove',e=>gsap.to(rings.rotation,{y:(e.clientX/innerWidth-.5)*1.2,x:(e.clientY/innerHeight-.5)*.7,overwrite:true}))
- renderer.setAnimationLoop(t=>{rings.rotation.z=t*.00006;rings.scale.setScalar(video.paused?1:1+.022*Math.sin(video.currentTime*4*Math.PI));renderer.render(scene,camera)})
- }
-}
+  import {initHome} from '../listener.js'
+  initHome()
 </script>
-<style is:global>
-*{box-sizing:border-box}html{background:#0c100f;color:#fff5df;font:16px Arial}body{margin:0}header,nav,.bar,.line{display:flex;align-items:center;justify-content:space-between;gap:2rem}header{padding:24px 6vw}header b{letter-spacing:-1px;font-size:22px}a{color:inherit;text-underline-offset:6px}nav a{text-decoration:none}small,time{font:12px monospace;letter-spacing:.11em;color:#ff934d}main{background:linear-gradient(90deg,#070e0dcc,transparent 72%),url(/sol.png) 70% center/cover;position:relative;min-height:82svh;display:flex;align-items:center}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}section,article{position:relative;padding:6vw}section{padding-bottom:110px}h1,h2{letter-spacing:-.08em;line-height:.85;margin:.18em 0;font-size:clamp(95px,12vw,190px)}span{color:#ff8236}p{font-size:19px;line-height:1.5;max-width:570px}button{border:1px solid #fff6;border-radius:40px;background:#0c100faa;color:inherit;font:bold 15px Arial;padding:16px 24px;cursor:pointer}#play,button:hover{background:#ff893c;color:#110e0a;border-color:transparent}.bar{position:absolute;bottom:28px;left:6%;width:88%;gap:1rem}input{flex:1;accent-color:#ff893c}h2{font-size:clamp(54px,7vw,120px);margin:.5em 0;line-height:.95}.line{border-top:1px solid #fff3;padding:25px 0;display:grid;grid-template-columns:5% 2fr 2fr 2fr 1fr}.line b{font-size:clamp(20px,3vw,50px);letter-spacing:-.05em}#rooms{background:#1b2522}dialog{background:#091311;color:white;border:none;width:min(98%,1120px)}dialog::backdrop{background:#000e}video{display:block;width:100%;max-height:74vh}
-@media(max-width:700px){header small,.line em,.line small:first-child{display:none}nav,header{gap:12px;font-size:14px}main{background:linear-gradient(0deg,#070e0d 4%,transparent 90%),url(/sol.png) 74% center/cover;align-items:end}section{padding-top:36vh}.line{grid-template-columns:1fr 1fr 1fr;gap:6px}small{font-size:10px}button{padding:14px 18px}article{padding:50px 6vw}}
-</style></body></html>

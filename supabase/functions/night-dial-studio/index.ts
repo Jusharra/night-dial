@@ -40,6 +40,8 @@ async function saveRecord(x:any){
  const {kind,artist_id:aid,id,rev}=x;
  if(!kinds.includes(kind)||!x.data||!Object.values(x.data).every(v=>typeof v==="string"&&v.length<10000))throw new ApiError(400,"Invalid record.");
  const data={...x.data};
+ // Website publication has its own explicit, checked action.
+ delete data.WebsitePublished;delete data.WebsitePublishedAt;
  if(kind==="Artists"){
   if(!data.Name?.trim()||!data.Genre?.trim()||(id&&id!==aid))throw new ApiError(400,"Artist name and musical style are required.");
   for(const [field,prefix] of [["PortraitAsset","image/"],["RehearsalAudio","audio/"]])if(data[field]&&id)byMime(await asset(aid,data[field]),prefix);
@@ -54,7 +56,9 @@ async function saveRecord(x:any){
   let query=db.from("studio_records").select("*").eq("id",id).eq("kind",kind).eq("rev",rev);
   if(kind!=="Artists")query=aid?query.eq("artist_id",aid):query.is("artist_id",null);
   const prev=checked(await query.single());
-  result=checked(await db.from("studio_records").update({data:{...prev.data,...data}}).eq("id",id).eq("rev",rev).select().single());
+  const next={...prev.data,...data};
+  if(kind==="Releases"){delete next.WebsitePublished;delete next.WebsitePublishedAt;}
+  result=checked(await db.from("studio_records").update({data:next}).eq("id",id).eq("rev",rev).select().single());
  }else result=checked(await db.from("studio_records").insert({kind,data}).select().single());
  for(const [purpose,asset_id] of Object.entries(links)){
   const old=checked(await db.from("release_assets").select("*").eq("release_id",result.id).eq("artist_id",aid).eq("purpose",purpose));
@@ -62,6 +66,19 @@ async function saveRecord(x:any){
   else if(!old.length)checked(await db.from("release_assets").insert({artist_id:aid,release_id:result.id,asset_id,purpose}));
  }
  return result;
+}
+async function websitePublication(aid:number,id:number,x:any){
+ const release=checked(await db.from("studio_records").select("*").eq("id",id).eq("artist_id",aid).eq("kind","Releases").eq("rev",int(x.rev)).single());
+ const data={...release.data};
+ if(x.publish===true){
+  if(data.Status!=="Approved"||!data.Evidence?.trim()||data.Archived==="true")throw new ApiError(409,"Approve the release and document its rights before publishing.");
+  const link=checked(await db.from("release_assets").select("asset_id").eq("artist_id",aid).eq("release_id",id).eq("purpose","video").single());
+  const video=byMime(await asset(aid,link.asset_id),"video/");
+  if(video.backup_state!=="BackedUp"||video.storage_parts?.length!==1)throw new ApiError(409,"Publish a verified online video from this artist's library.");
+  data.WebsitePublished="true";data.WebsitePublishedAt=now();
+ }else if(x.publish===false){delete data.WebsitePublished;delete data.WebsitePublishedAt;}
+ else throw new ApiError(400,"Choose publish or unpublish.");
+ return checked(await db.from("studio_records").update({data}).eq("id",id).eq("rev",release.rev).select().single());
 }
 async function initUpload(aid:number,x:any){
  await workspace(aid);
@@ -115,8 +132,8 @@ async function shotAction(aid:number,i:number,action:string,x:any){
  throw new ApiError(409,"This action is unavailable for the current shot state.");
 }
 async function exportsJob(aid:number,x:any){
- const ids=x.ids,seconds=int(x.seconds,60,3600);
- if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<2||![60,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*0.02))
+ const ids=x.ids,seconds=int(x.seconds,8,3600);
+ if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<(seconds===8?1:2)||ids.length>Math.floor(seconds/(seconds===3600?8:4))||![8,16,60,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*0.02))
   throw new ApiError(400,"Select approved footage and confirm the fal composition estimate.");
  await requireFal(await secret("FAL_KEY"));
  const a=byMime(await asset(aid,x.audio_id),"audio/");await mediaUrl(a);
@@ -165,6 +182,7 @@ Deno.serve(async req=>{
    return json({queued:checked(await db.rpc("queue_workspace_renders",{p_artist:aid,p_shots:x.ids,p_cents:x.cents}))});
   }
   if(p[1]==="export")return json(await exportsJob(aid,x));
+  if(p[1]==="releases"&&p[3]==="website")return json(await websitePublication(aid,int(p[2]),x));
   if(p[1]==="produce"){
    await workspace(aid);if(!["Music","Voice"].includes(x.action)||x.confirm!=="GENERATE"||!await secret("ELEVENLABS_API_KEY")||typeof x.prompt!=="string"||!x.prompt.length||x.prompt.length>2000)throw new ApiError(400,"Confirm the provider request.");
    if(x.action==="Voice"&&!/^[A-Za-z0-9_-]+$/.test(x.voice_id))throw new ApiError(400,"Enter the voice ID.");

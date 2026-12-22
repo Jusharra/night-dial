@@ -1,0 +1,9 @@
+---
+import PublicLayout from '../PublicLayout.astro'
+---
+<PublicLayout title="Resident artist — Night Dial">
+  <main><section class="page-hero"><div><a class="text-link" href="/#residents">← All residents</a><div class="artist-page-feature"><img id="artist-portrait" hidden alt=""/><div><p class="eyebrow">Resident DJ</p><h1 id="artist-name">Artist studio<span>.</span></h1><p id="artist-description">Loading this artist’s profile…</p></div></div></div></section>
+  <section class="section-padding chapters"><div class="section-heading"><div><p class="eyebrow">Published work</p><h2>Sessions & clips<span>.</span></h2></div></div><div id="artist-releases" class="release-grid" aria-live="polite"><p class="release-placeholder">Loading releases…</p></div></section></main>
+  <dialog id="performance-dialog" class="performance-dialog"><div class="dialog-header"><div><p class="eyebrow" id="dialog-artist">Night Dial</p><h2 id="dialog-title">Performance</h2></div><button id="close-performance" class="round-button" aria-label="Close performance">×</button></div><video id="performance-player" controls playsinline preload="metadata"></video></dialog>
+</PublicLayout>
+<script>import {initArtist} from '../listener.js';initArtist()</script>
