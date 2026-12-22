@@ -28,6 +28,19 @@ export async function owner(req:Request){
 }
 export async function secret(name:string){return checked(await db.rpc("studio_get_secret",{p_name:name})) as string|null;}
 export async function setSecret(name:string,value:string){checked(await db.rpc("studio_set_secret",{p_name:name,p_value:value}));}
+export async function falConnection(key:string|null){
+ if(!key)return "Not connected";
+ try{
+  const response=await fetch("https://api.fal.ai/v1/models?limit=1",{headers:{Authorization:"Key "+key},signal:AbortSignal.timeout(5000)});
+  if(response.ok)return "Connected";
+  if(response.status===401||response.status===403)return "API key rejected";
+ }catch{/* A transient provider outage is distinct from an invalid credential. */}
+ return "Connection check unavailable";
+}
+export async function requireFal(key:string|null){
+ const state=await falConnection(key);
+ if(state!=="Connected")throw new ApiError(409,state==="API key rejected"?"fal rejected this API key. Update it in Settings.":state==="Not connected"?"Connect your fal API key in Settings.":"fal connection could not be verified. Try again shortly.");
+}
 export async function artist(aid:number){return checked(await db.from("studio_records").select("*").eq("id",aid).eq("kind","Artists").single());}
 export async function workspace(aid:number){return checked(await db.from("artist_workspaces").select("*").eq("artist_id",aid).single());}
 export async function asset(aid:number,id:string){return checked(await db.from("artist_assets").select("*").eq("artist_id",aid).eq("id",id).single());}

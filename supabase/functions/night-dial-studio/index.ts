@@ -1,4 +1,4 @@
-import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl} from "../_shared/studio.ts";
+import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal} from "../_shared/studio.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
 const ANGLES=["Front wide","Side portrait","Mixer detail"];
 const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold one headphone cup against the ear and nod","Slide the channel fader smoothly","Greet the room with a relaxed wave and return to the mixer","Tap a cue pad with one finger, then lift the hand","Sway gently and nod to the beat"];
@@ -20,8 +20,9 @@ async function directory(){
  const [records,workspaces,assets,shots,used,fal,eleven]=await Promise.all([
   db.from("studio_records").select("*").order("id"),db.from("artist_workspaces").select("*").order("artist_id"),
   db.from("artist_assets").select("*").eq("media_role","Reference"),db.from("movement_shots").select("artist_id,shot_no,state"),bytesUsed(),secret("FAL_KEY"),secret("ELEVENLABS_API_KEY")]);
- return {records:checked(records),workspaces:checked(workspaces),assets:await assetViews(checked(assets)),shots:checked(shots),
-  bytes:used,limit,hosted:true,fal:!!fal,eleven:!!eleven,connected:[]};
+ const [views,falStatus]=await Promise.all([assetViews(checked(assets)),falConnection(fal)]);
+ return {records:checked(records),workspaces:checked(workspaces),assets:views,shots:checked(shots),
+  bytes:used,limit,hosted:true,fal:falStatus==="Connected",falStatus,falSaved:!!fal,eleven:!!eleven,connected:[]};
 }
 async function detail(aid:number){
  const [ws,a,records,assets,shots,jobs,links]=await Promise.all([workspace(aid),artist(aid),
@@ -117,7 +118,7 @@ async function exportsJob(aid:number,x:any){
  const ids=x.ids,seconds=int(x.seconds,60,3600);
  if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<2||![60,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*0.02))
   throw new ApiError(400,"Select approved footage and confirm the fal composition estimate.");
- if(!await secret("FAL_KEY"))throw new ApiError(409,"Connect fal in Settings.");
+ await requireFal(await secret("FAL_KEY"));
  const a=byMime(await asset(aid,x.audio_id),"audio/");await mediaUrl(a);
  const shots=[];
  for(const i of ids){const s=await shot(aid,int(i));if(s.state!=="Approved"||!s.video_asset_id)throw new ApiError(409,"Select approved takes.");const clip=await asset(aid,s.video_asset_id);await mediaUrl(clip);shots.push({shot:i,video_asset_id:clip.id});}
@@ -134,6 +135,7 @@ Deno.serve(async req=>{
   if(path==="/records")return json(await saveRecord(x));
   if(path==="/settings"){
    if(!["FAL_KEY","ELEVENLABS_API_KEY"].includes(x.name)||!(/^[A-Za-z0-9_.:-]{12,512}$/).test(x.key))throw new ApiError(400,"Enter a valid provider API key.");
+   if(x.name==="FAL_KEY")await requireFal(x.key);
    await setSecret(x.name,x.key);return json({ok:true});
   }
   const p=String(path).split("/").filter(Boolean),aid=int(p[0]);
@@ -158,8 +160,8 @@ Deno.serve(async req=>{
   }
   if(p[1]==="shots"&&p.length===4)return json(await shotAction(aid,int(p[2]),p[3],x));
   if(p[1]==="generate"){
-   if(!await secret("FAL_KEY"))throw new ApiError(409,"Connect your fal API key in Settings.");
    if(x.confirm!=="GENERATE"||!Array.isArray(x.ids)||!x.ids.length||x.cents!==x.ids.length*128)throw new ApiError(400,"Confirm the selected paid render estimate.");
+   await requireFal(await secret("FAL_KEY"));
    return json({queued:checked(await db.rpc("queue_workspace_renders",{p_artist:aid,p_shots:x.ids,p_cents:x.cents}))});
   }
   if(p[1]==="export")return json(await exportsJob(aid,x));

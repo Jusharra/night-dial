@@ -1,10 +1,10 @@
-import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now} from "../_shared/studio.ts";
+import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now,requireFal} from "../_shared/studio.ts";
 const H3="https://queue.fal.run/minimax/h3-max/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose";
 const safeError=(e:any)=>e instanceof ApiError?e.message:"The cloud worker could not complete this step.";
-async function fail(j:any,message:string){
- await jobChange(j.id,j.action==="Movement"?"Check provider":"Failed",{result_message:message});
+async function fail(j:any,message:string,requestRejected=false){
+ await jobChange(j.id,j.action==="Movement"&&!requestRejected?"Check provider":"Failed",{result_message:message});
  if(j.action==="Movement"){
-  await shotChange(j.artist_id,j.shot_no,"Check provider",{issue:message});
+  await shotChange(j.artist_id,j.shot_no,requestRejected?"Ready":"Check provider",{issue:message});
   const waiting=checked(await db.from("artist_jobs").select("id,shot_no").eq("artist_id",j.artist_id).eq("action","Movement").eq("state","Queued"));
   for(const q of waiting){await jobChange(q.id,"Cancelled",{result_message:"Batch paused after a provider issue"});await shotChange(j.artist_id,q.shot_no,"Ready",{issue:"Batch paused after a provider issue"});}
  }
@@ -53,8 +53,9 @@ async function attachOutput(j:any,url:string){
 }
 async function submitVisual(j:any,key:string){
  if(j.action==="Movement"&&await bytesUsed()+18_000_000>limit){
-  await fail(j,"Storage capacity is too low for another take. No new provider request was submitted.");return;
+  await fail(j,"Storage capacity is too low for another take. No provider request was submitted.",true);return;
  }
+ try{await requireFal(key);}catch(e){await fail(j,safeError(e)+" No provider request was submitted.",true);return;}
  let body:any, endpoint:string;
  if(j.action==="Movement"){
   const frame=await asset(j.artist_id,j.details.frame_asset_id);
@@ -74,7 +75,10 @@ async function submitVisual(j:any,key:string){
   if(!remote.status_url||!remote.response_url)throw new ApiError(502,"Provider returned no queue handle.");
   await jobChange(claim.id,"Rendering",{details:{...j.details,provider:remote},result_message:null});
   if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Rendering",{provider_job:remote,issue:null});
- }catch(e){await fail(claim,safeError(e)+" Check fal account history before retrying.");}
+ }catch(e){
+  const rejected=e instanceof ApiError&&[401,402,403].includes(e.status);
+  await fail(claim,safeError(e)+(rejected?" The provider rejected the request.":" Check fal account history before retrying."),rejected);
+ }
 }
 async function advanceVisual(j:any,key:string){
  if(j.state==="Submitting"){
