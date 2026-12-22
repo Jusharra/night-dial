@@ -1,4 +1,4 @@
-import {db,checked} from "../_shared/studio.ts";
+import {db,checked,publicReleaseKind} from "../_shared/studio.ts";
 
 const headers={"Content-Type":"application/json","Access-Control-Allow-Origin":"*","Access-Control-Allow-Methods":"GET,OPTIONS","Cache-Control":"public, max-age=60"};
 const respond=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers});
@@ -12,7 +12,7 @@ Deno.serve(async request=>{
    db.from("artist_workspaces").select("artist_id,slug"),
    db.from("studio_records").select("id,artist_id,data").eq("kind","Releases").eq("data->>Status","Approved").eq("data->>WebsitePublished","true"),
   ]);
-  const published=checked(releases).filter(r=>r.data.Archived!=="true"&&r.data.Evidence?.trim());
+  const published=checked(releases).filter(r=>r.data.Archived!=="true"&&r.data.Evidence?.trim()&&publicReleaseKind(r.data));
   const releaseIds=published.map(r=>r.id);
   const links=releaseIds.length?checked(await db.from("release_assets").select("artist_id,release_id,asset_id").eq("purpose","video").in("release_id",releaseIds)):[];
   const assetIds=links.map(l=>l.asset_id);

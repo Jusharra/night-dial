@@ -1,4 +1,4 @@
-import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal} from "../_shared/studio.ts";
+import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal,publicReleaseKind} from "../_shared/studio.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
 const ANGLES=["Front wide","Side portrait","Mixer detail"];
 const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold one headphone cup against the ear and nod","Slide the channel fader smoothly","Greet the room with a relaxed wave and return to the mixer","Tap a cue pad with one finger, then lift the hand","Sway gently and nod to the beat"];
@@ -72,6 +72,7 @@ async function websitePublication(aid:number,id:number,x:any){
  const data={...release.data};
  if(x.publish===true){
   if(data.Status!=="Approved"||!data.Evidence?.trim()||data.Archived==="true")throw new ApiError(409,"Approve the release and document its rights before publishing.");
+  if(!publicReleaseKind(data))throw new ApiError(409,"Publish a 16-second vertical short, a two-minute landscape promo, or a one-hour landscape session.");
   const link=checked(await db.from("release_assets").select("asset_id").eq("artist_id",aid).eq("release_id",id).eq("purpose","video").single());
   const video=byMime(await asset(aid,link.asset_id),"video/");
   if(video.backup_state!=="BackedUp"||video.storage_parts?.length!==1)throw new ApiError(409,"Publish a verified online video from this artist's library.");
@@ -132,14 +133,14 @@ async function shotAction(aid:number,i:number,action:string,x:any){
  throw new ApiError(409,"This action is unavailable for the current shot state.");
 }
 async function exportsJob(aid:number,x:any){
- const ids=x.ids,seconds=int(x.seconds,8,3600);
- if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<(seconds===8?1:2)||ids.length>Math.floor(seconds/(seconds===3600?8:4))||![8,16,60,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*0.02))
+ const ids=x.ids,seconds=int(x.seconds,16,3600);
+ if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<2||ids.length>Math.floor(seconds/(seconds===3600?8:4))||![16,120,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*0.02))
   throw new ApiError(400,"Select approved footage and confirm the fal composition estimate.");
  await requireFal(await secret("FAL_KEY"));
  const a=byMime(await asset(aid,x.audio_id),"audio/");await mediaUrl(a);
  const shots=[];
  for(const i of ids){const s=await shot(aid,int(i));if(s.state!=="Approved"||!s.video_asset_id)throw new ApiError(409,"Select approved takes.");const clip=await asset(aid,s.video_asset_id);await mediaUrl(clip);shots.push({shot:i,video_asset_id:clip.id});}
- const d={shots,audio_id:a.id,seconds,title:String(x.title||"New set").slice(0,120),cents:x.cents};
+ const d={shots,audio_id:a.id,seconds,title:String(x.title||"New set").slice(0,120),cents:x.cents,postprocess:seconds===16?"vertical":seconds===120?"promo":null};
  return checked(await db.from("artist_jobs").insert({artist_id:aid,action:"Export",details:d,state:"Queued",due_at:now()}).select().single());
 }
 Deno.serve(async req=>{

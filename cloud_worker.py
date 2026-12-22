@@ -102,6 +102,10 @@ def run_segment(job,args):
 
 def assemble(job):
     aid=job['artist_id']; d=job['details']; seconds=d['seconds']
+    vertical=seconds==16
+    width,height=(720,1280) if vertical else (1280,720) if seconds==120 else (1920,1080)
+    cut=4 if seconds<3600 and len(d['shots'])>(seconds+7)//8 else 8
+    bitrate='2200k' if seconds==120 else '4500k'
     audio=cloud.materialize(w.asset(aid,d['audio_id']))
     output=cloud.new_path(aid,'.mp4')
     base=[get_ffmpeg_exe(),'-nostdin','-v','error','-xerror','-y']
@@ -109,13 +113,13 @@ def assemble(job):
         temp=Path(temp)
         for n,s in enumerate(d['shots']):
             p=cloud.materialize(w.asset(aid,s['video_asset_id']))
-            run_segment(job,base+['-i',p,'-an','-t','8','-vf','fps=24,scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1',
+            run_segment(job,base+['-i',p,'-an','-t',str(cut),'-vf',f'fps=24,scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1',
                 '-c:v','libx264','-pix_fmt','yuv420p','-threads','4','-preset','fast','-crf','22',
-                '-maxrate','4500k','-bufsize','9000k','-g','24','-bf','0','-video_track_timescale','24000',temp/f'{n}.mp4'])
+                '-maxrate',bitrate,'-bufsize','4400k' if seconds==120 else '9000k','-g','24','-bf','0','-video_track_timescale','24000',temp/f'{n}.mp4'])
         edit=temp/'edit.ffconcat'
         with edit.open('w',encoding='ascii') as f:
             f.write('ffconcat version 1.0\n')
-            for n in range((seconds+7)//8):f.write(f'file {n%len(d["shots"])}.mp4\nduration 8\n')
+            for n in range((seconds+cut-1)//cut):f.write(f'file {n%len(d["shots"])}.mp4\nduration {cut}\n')
         run_segment(job,base+['-f','concat','-i',edit,'-i',audio,'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','160k',
                              '-shortest','-t',str(seconds),'-movflags','+faststart',output])
     frames,duration=count_frames_and_secs(str(output))
@@ -125,7 +129,7 @@ def assemble(job):
     timeline_asset=cloud.register(aid,timeline,'Source',d['title']+' edit.json')
     video=cloud.register(aid,output,role,d['title']+'.mp4')
     release=cloud.table('studio_records',data={'kind':'Releases','data':dict(Artist=str(aid),Title=d['title'],
-        Format='Listening set' if seconds==3600 else 'Promo',Seconds=str(seconds),BPM='120',Status='Review',
+        Format='Listening set' if seconds==3600 else 'Promo',Seconds=str(seconds),Orientation='Vertical' if vertical else 'Landscape',BPM='120',Status='Review',
         Video=video['id'],Audio=d['audio_id'])},method='POST')[0]
     cloud.table('release_assets',data=[dict(artist_id=aid,release_id=release['id'],asset_id=vid,purpose=purpose)
         for vid,purpose in [(video['id'],'video'),(d['audio_id'],'audio'),(timeline_asset['id'],'edit timeline')]],method='POST')

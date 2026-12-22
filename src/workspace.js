@@ -137,7 +137,9 @@ export function mountWorkspace(transport={}){
  function releaseCards(rows){
    return rows.length?'<div class="release-grid">'+rows.map(r=>{
      const d=r.data,links=detail.release_assets.filter(l=>l.release_id===r.id),a=artistAsset(links.find(l=>l.purpose==='video')?.asset_id),art=links.find(l=>l.purpose==='artwork')?.asset_id||portrait(detail.artist,detail.assets)?.id
-     const published=d.WebsitePublished==='true',canPublish=d.Status==='Approved'&&a?.backup_state==='BackedUp'&&!a.archived
+     const duration=Number(d.Seconds),vertical=d.Orientation==='Vertical'
+     const publicFormat=d.Format==='Promo'?((duration===16&&vertical)||(duration===120&&!vertical)):duration===3600&&!vertical
+     const published=d.WebsitePublished==='true',canPublish=publicFormat&&d.Status==='Approved'&&a?.backup_state==='BackedUp'&&!a.archived
      const publication=directory.hosted?(published?button('Unpublish','website-unpublish:'+r.id,'small'):canPublish?button('Publish to website','website-publish:'+r.id,'small primary'):''):''
      return '<article class="release-card"><div class="thumb">'+(art?image(art):'Session')+'</div><div class="content">'+status(d.Status||'Review')+(published?status('On website'):'')+'<h3>'+e(d.Title)+'</h3><p>'+e(d.Format)+' · '+String(Math.floor(Number(d.Seconds||0)/60)).padStart(2,'0')+':'+String(Number(d.Seconds||0)%60).padStart(2,'0')+'</p><div class="actions">'+(a?button('Play','play:'+a.id,'small'):'')+button('Edit','record:Releases:'+r.id,'small')+publication+'</div>'+(a?'<p style="margin-top:8px">Backup '+status(a.backup_state)+'</p>':'')+'</div></article>'
    }).join('')+'</div>':empty('No releases yet. Assemble a set or create a release from your media.')
@@ -154,7 +156,7 @@ export function mountWorkspace(transport={}){
    const media=detail.assets.filter(a=>['Reference','Music','Voice','Set','Promo','Movement clip'].includes(a.media_role))
    return '<div class="section-title"><div><h2>Create a session</h2><p>Assemble approved performance clips with this artist’s soundtrack.</p></div><div class="actions">'+button('Upload media','upload-general')+button('Generate music','gen-music','primary',directory.eleven?'':'disabled')+'</div></div>'+
        '<div class="two"><div class="panel"><h3>Approved footage</h3><div class="actions" style="margin:12px 0">'+button('Select all approved','select-approved','small')+'<small id="editCount">'+editSelection.size+' selected in edit order</small></div>'+(approved.length?'<div class="shot-grid">'+approved.map(s=>'<article class="shot"><div class="thumb">'+image(s.frame_asset_id)+'</div><label><input type="checkbox" data-edit="'+s.shot_no+'" '+(editSelection.has(s.shot_no)?'checked':'')+'/> '+e(s.direction.label)+'</label><div style="padding:0 10px 10px">'+button('Preview','play:'+s.video_asset_id,'small')+'</div></article>').join('')+'</div>':empty('Approve at least two backed-up takes in Movement Studio.'))+'</div>'+
-       '<form id="setForm" class="panel"><h3>Set editor</h3>'+field('Release title','title',detail.artist.data.Show||'New session','text',true)+group('Soundtrack',select('audio_id',[['','Choose music'],...audios.map(a=>[a.id,a.filename])],audios.find(a=>a.filename==='after-hours.mp3')?.id||audios[0]?.id,true))+group('Length',select('seconds',directory.hosted?[[8,'8-second short'],[16,'16-second preview'],[60,'60-second promo'],[3600,'One-hour set']]:[[60,'60-second promo'],[3600,'One-hour set']],directory.hosted?8:3600))+'<p class="storage-notice">Select approved performances in the order you want them to appear. Clips follow the soundtrack in eight-second camera cuts. Review the completed release and choose Publish to website when ready.</p><button type="submit" class="primary" '+(editSelection.size>=(directory.hosted?1:2)&&audios.length?'':'disabled')+'>Render selected clips</button></form></div>'+
+       '<form id="setForm" class="panel"><h3>Set editor</h3>'+field('Release title','title',detail.artist.data.Show||'New session','text',true)+group('Soundtrack',select('audio_id',[['','Choose music'],...audios.map(a=>[a.id,a.filename])],audios.find(a=>a.filename==='after-hours.mp3')?.id||audios[0]?.id,true))+group('Length',select('seconds',[[16,'16-second vertical short · 9:16'],[120,'Two-minute promo · 16:9'],[3600,'One-hour session · 16:9']],16))+'<p class="storage-notice">Select approved performances in edit order. Review the short’s vertical framing, then approve and publish your finished release. Full sessions need a complete hour of music.</p><button type="submit" class="primary" '+(editSelection.size>=2&&audios.length?'':'disabled')+'>Render selected clips</button></form></div>'+
        '<div class="section-title"><div><h2>Releases & promos</h2><p>Review and approve media before distribution.</p></div>'+button('+ Release','record:Releases:0')+'</div>'+releaseCards(records('Releases'))+
        '<div class="section-title"><h2>Production jobs</h2></div>'+jobsList(detail.jobs.filter(j=>j.action!=='Movement'&&j.action!=='Broadcast'))+
        '<div class="section-title"><h2>Artist media</h2><div class="actions">'+button('Generate voice','gen-voice','small',directory.eleven?'':'disabled')+button('Upload media','upload-general','small')+'</div></div>'+assetRows(media)
@@ -208,8 +210,8 @@ export function mountWorkspace(transport={}){
      }
      if(route.tab==='production')$('setForm')?.addEventListener('submit',event=>{
        event.preventDefault();const d=Object.fromEntries(new FormData(event.currentTarget));const secs=Number(d.seconds),cents=Math.ceil(secs*.02)
-       const charge=directory.hosted?' Estimated fal composition cost $'+(cents/100).toFixed(2)+'. Oversized output may require download or more storage.':''
-       if(!confirm('Render '+(secs===3600?'a one-hour set':'a '+secs+'-second preview')+' from '+editSelection.size+' approved clips in this order?'+charge))return
+       const charge=directory.hosted?' Estimated fal composition cost $'+(cents/100).toFixed(2)+(secs!==3600?' plus encoding at $0.001 per compute second.':'. Oversized output may require download or more storage.'):''
+       if(!confirm('Render '+(secs===3600?'a one-hour session':secs===120?'a two-minute promo':'a 16-second vertical short')+' from '+editSelection.size+' approved clips in this order?'+charge))return
        act(()=>api('/'+artistId()+'/export',{...d,seconds:secs,ids:[...editSelection],confirm:'RENDER',cents}),'Production job queued')
      })
      if(route.tab==='production')updateSelections()
@@ -387,8 +389,8 @@ export function mountWorkspace(transport={}){
    if($('batchCount'))$('batchCount').textContent=readySelection.size+' ready selected · $'+(readySelection.size*1.28).toFixed(2)
    const generate=document.querySelector('[data-action="generate-batch"]');if(generate)generate.disabled=!directory.fal||!readySelection.size
    const form=$('setForm'),seconds=Number(form?.elements.seconds.value||3600),max=Math.floor(seconds/(seconds===3600?8:4))
-   if($('editCount'))$('editCount').textContent=editSelection.size+' selected in edit order'+(directory.hosted&&editSelection.size>max?' · select up to '+max+' for this length':'')
-   const submit=form?.querySelector('[type=submit]');if(submit)submit.disabled=editSelection.size<(seconds===8?1:2)||!form.elements.audio_id.value||(directory.hosted&&editSelection.size>max)
+   if($('editCount'))$('editCount').textContent=editSelection.size+' selected in edit order'+(editSelection.size>max?' · select up to '+max+' for this length':'')
+   const submit=form?.querySelector('[type=submit]');if(submit)submit.disabled=editSelection.size<2||!form.elements.audio_id.value||editSelection.size>max
  }
  screen.addEventListener('change',event=>{
    const n=event.target

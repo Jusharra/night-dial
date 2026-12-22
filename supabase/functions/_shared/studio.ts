@@ -6,6 +6,13 @@ export const db=createClient(project,service,{auth:{persistSession:false,autoRef
 export const limit=1_000_000_000, maxFile=48_000_000;
 export class ApiError extends Error{status:number;constructor(status:number,message:string){super(message);this.status=status;}}
 export const now=()=>new Date().toISOString();
+export function publicReleaseKind(data:any){
+ const seconds=Number(data.Seconds),vertical=data.Orientation==="Vertical";
+ if(data.Format==="Promo"&&seconds===16&&vertical)return "short";
+ if(data.Format==="Promo"&&seconds===120&&!vertical)return "promo";
+ if(data.Format!=="Promo"&&seconds===3600&&!vertical)return "session";
+ return null;
+}
 export function checked<T>(r:{data:T,error:any}):T{
  if(r.error)throw new ApiError(r.error.code==="23505"?409:400,r.error.message||"Database request failed");
  return r.data;

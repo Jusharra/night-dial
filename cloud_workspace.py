@@ -353,8 +353,9 @@ def install(app):
     @bp.post('/api/workspace/<int:aid>/export')
     def export(aid):
         x=request.json or {}; ids=x.get('ids'); seconds=x.get('seconds')
-        if not isinstance(ids,list) or len(ids)<2 or len(ids)!=len(set(ids)) or seconds not in (60,3600):
+        if not isinstance(ids,list) or len(ids)<2 or len(ids)!=len(set(ids)) or seconds not in (16,120,3600):
             abort(400)
+        if len(ids)>seconds//(8 if seconds==3600 else 4): abort(400)
         audio=require_file(asset(aid,x.get('audio_id')),'audio/'); snapshots=[]
         for i in ids:
             s=shot(aid,i)

@@ -1,5 +1,5 @@
 import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now,requireFal} from "../_shared/studio.ts";
-const H3="https://queue.fal.run/minimax/h3-max/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose";
+const H3="https://queue.fal.run/minimax/h3-max/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose",SCALE="https://queue.fal.run/fal-ai/workflow-utilities/scale-video";
 const safeError=(e:any)=>e instanceof ApiError?e.message:"The cloud worker could not complete this step.";
 async function fail(j:any,message:string,requestRejected=false){
  await jobChange(j.id,j.action==="Movement"&&!requestRejected?"Check provider":"Failed",{result_message:message});
@@ -42,7 +42,7 @@ async function attachOutput(j:any,url:string){
   }else{
     let release=j.details.release_id?checked(await db.from("studio_records").select("*").eq("id",j.details.release_id).single()):null;
     if(!release){
-      const data={Artist:String(j.artist_id),Title:String(d.title||"New set"),Format:d.seconds===3600?"Listening set":"Promo",Seconds:String(d.seconds),BPM:"120",Status:"Review",Video:a.id,Audio:d.audio_id};
+      const data={Artist:String(j.artist_id),Title:String(d.title||"New set"),Format:d.seconds===3600?"Listening set":"Promo",Seconds:String(d.seconds),Orientation:d.postprocess==="vertical"?"Vertical":"Landscape",BPM:"120",Status:"Review",Video:a.id,Audio:d.audio_id};
       release=checked(await db.from("studio_records").insert({kind:"Releases",data}).select().single());
       j=await jobChange(j.id,"Downloading",{details:{...d,release_id:release.id}});
     }
@@ -82,9 +82,22 @@ async function submitVisual(j:any,key:string){
   await fail(claim,safeError(e)+(rejected?" The provider rejected the request.":" Check fal account history before retrying."),rejected);
  }
 }
+async function submitScale(j:any,url:string,key:string){
+ const source=providerUrl(url),vertical=j.details.postprocess==="vertical";
+ const details={...j.details,composition_provider:j.details.provider,composition_output:source,postprocess_stage:"scale"};
+ delete details.provider;
+ // Store the completed composition and claim the separate resize before paying.
+ j=await jobChange(j.id,"Submitting",{details,result_message:vertical?"Reframing for vertical social video.":"Encoding the two-minute promo."});
+ try{
+  const remote=await fal(SCALE,key,{video_url:source,width:vertical?720:1280,height:vertical?1280:720,mode:vertical?"crop":"pad",codec:"libx264",preset:"fast",crf:26});
+  if(!remote.status_url||!remote.response_url)throw new ApiError(502,"The resize request returned no queue handle.");
+  await jobChange(j.id,"Rendering",{details:{...details,provider:remote},result_message:vertical?"Rendering the vertical short.":"Encoding the promo."});
+ }catch(e){await jobChange(j.id,"Failed",{details:{...details,provider_output:source},result_message:safeError(e)+" Composition is available. Check the resize request before retrying."});}
+}
 async function advanceVisual(j:any,key:string){
  if(j.state==="Submitting"){
   if(j.details.provider)await jobChange(j.id,"Rendering");
+  else if(j.details.postprocess_stage==="scale")await jobChange(j.id,"Failed",{details:{...j.details,provider_output:j.details.composition_output},result_message:"Resize submission is uncertain. The original composition is available; check fal history before retrying."});
   else await fail(j,"The previous request has no confirmed provider handle. Check fal history before resubmitting.");
   return;
  }
@@ -96,8 +109,16 @@ async function advanceVisual(j:any,key:string){
   if(["IN_QUEUE","IN_PROGRESS"].includes(status.status))return;
   if(status.status!=="COMPLETED"){await fail(j,"The provider returned an unsuccessful job status.");return;}
   const result=await fal(p.response_url,key);
-  const url=j.action==="Movement"?result.video?.url:result.video_url;
+  const scaled=j.details.postprocess_stage==="scale";
+  const url=j.action==="Movement"||scaled?result.video?.url:result.video_url;
   if(!url)throw new ApiError(502,"Provider output is missing.");
+  if(j.action==="Export"&&j.details.postprocess&&!scaled){await submitScale(j,url,key);return;}
+  if(scaled){
+   const vertical=j.details.postprocess==="vertical";
+   if(result.scaled_width!==(vertical?720:1280)||result.scaled_height!==(vertical?1280:720)){
+    await jobChange(j.id,"Failed",{details:{...j.details,provider_output:providerUrl(url)},result_message:"Provider returned unexpected output dimensions. Review the output before trying again."});return;
+   }
+  }
   await attachOutput(j,url);
  }catch(e){
   // Polling is read-only. A transient poll error can be tried later.

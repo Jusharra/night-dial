@@ -5,7 +5,8 @@ const catalogUrl='https://cfftjhiftudddynelabb.supabase.co/functions/v1/night-di
 const $=id=>document.getElementById(id)
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
 const artistHref=artist=>'/artist/?id='+encodeURIComponent(artist.slug)
-const duration=seconds=>seconds>=60?`${Math.floor(seconds/60)} min`:`${seconds} sec`
+const duration=seconds=>seconds===3600?'1 hour':seconds>=60?`${Math.floor(seconds/60)} min`:`${seconds} sec`
+const releaseOrder=r=>r.seconds===16?0:r.seconds===120?1:2
 const number=n=>String(n).padStart(2,'0')
 function element(tag,cls,text){
   const node=document.createElement(tag)
@@ -73,7 +74,7 @@ function releaseCard(release,artist,open){
     observer.disconnect()
   },{rootMargin:'300px'})
   observer.observe(visual)
-  const tag=release.orientation==='vertical'?'Short':release.format
+  const tag=release.seconds===16?'Short':release.seconds===120?'Promo':'Session'
   visual.append(preview,element('span','release-tags',tag+' · '+duration(release.seconds)),element('span','play-circle','▶'))
   visual.addEventListener('click',()=>open(release,artist))
   const info=element('div','release-info'),copy=element('div')
@@ -173,7 +174,7 @@ function createBooth(mode){
     motion.removeAttribute('src')
     motion.removeAttribute('poster')
     if(artist.slug==='sol-vale')motion.poster='/sol.png'
-    autoPreview=Boolean(release&&release.seconds<=60)
+    autoPreview=Boolean(release&&release.format==='Promo'&&release.seconds<=120)
     if(release)motion.src=release.url
     motion.load()
     hero.classList.toggle('with-media',Boolean(release||motion.poster))
@@ -192,7 +193,7 @@ function createBooth(mode){
       link.textContent='Artist profile ↗'
     }
     if(release){
-      $('watch-label').textContent='Watch '+(title||'performance')+(release.format==='Promo'?' promo':'')
+      $('watch-label').textContent='Watch '+(title||'performance')+(release.seconds===120?' promo':release.seconds===16?' short':' session')
       watch.disabled=false
       watch.hidden=false
       watch.onclick=()=>open(release,artist)
@@ -211,7 +212,7 @@ function createBooth(mode){
   return {open,tune,enableTuner}
 }
 function preferred(releases){
-  return releases.find(({release:r})=>r.orientation==='landscape'&&r.format==='Promo')||releases[0]
+  return releases.find(({release:r})=>r.seconds===120&&r.orientation==='landscape')||releases.find(({release:r})=>r.seconds===3600)||releases[0]
 }
 export async function initListener(mode){
   animate()
@@ -233,8 +234,12 @@ export async function initListener(mode){
       grid.firstChild.href='/#residents'
       return
     }
-    const all=(profile?[current]:artists).flatMap(artist=>artist.releases.map(release=>({artist,release})))
-    all.sort((a,b)=>String(b.release.publishedAt).localeCompare(String(a.release.publishedAt)))
+    let all=(profile?[current]:artists).flatMap(artist=>artist.releases.map(release=>({artist,release})))
+    all.sort((a,b)=>(profile?releaseOrder(a.release)-releaseOrder(b.release):0)||String(b.release.publishedAt).localeCompare(String(a.release.publishedAt)))
+    if(profile){
+      const currentShort=all.find(row=>row.release.seconds===16),currentPromo=all.find(row=>row.release.seconds===120)
+      all=[currentShort,currentPromo,...all.filter(row=>row.release.seconds===3600)].filter(Boolean)
+    }
     if(grid)grid.replaceChildren(...(all.length?all.map(({artist,release})=>releaseCard(release,artist,open)):[
       element('p','release-placeholder',profile?'No releases from '+current.name+' yet.':'New performances are coming soon.')
     ]))
