@@ -1,9 +1,9 @@
 import * as T from 'three'
 import {rooms} from './shots.js'
 
-export function createStage(canvas){
- const renderer=new T.WebGLRenderer({canvas,antialias:true})
- renderer.setPixelRatio(Math.min(1.6,devicePixelRatio))
+export function createStage(canvas,output=null){
+ const renderer=new T.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:!!output})
+ renderer.setPixelRatio(output?1:Math.min(1.6,devicePixelRatio))
  const world=new T.Scene(), camera=new T.PerspectiveCamera(34,1,.01,100)
  const v=(...a)=>new T.Vector3(...a)
  const group=(parent,x,y,z)=>{const m=new T.Group();parent.add(m);m.position.set(x,y,z);return m}
@@ -74,12 +74,14 @@ export function createStage(canvas){
    backdrops.forEach((g,i)=>g.visible=i===['city','club','sea'].indexOf(type))
    glow.color.set(color);rim.color.set(color)
    world.background=new T.Color(color).multiplyScalar(.038)
-   const beat=t*Math.PI*4, amount=Math.min(1,(1-Math.cos(t*Math.PI/2))*.8)
+   const beat=t*Math.PI*2*(shot.bpm||120)/60, amount=Math.min(1,(1-Math.cos(t*Math.PI/2))*.8)
    person.position.x=.065*Math.sin(beat/4)*(m===5?1.9:1)
    person.position.y=.015*Math.sin(beat)
    head.rotation.set(.27+.085*Math.sin(beat)-(m===3?.32*amount:0),.18*Math.sin(beat/5),m===1?-.18*amount:.044*Math.cos(beat/2))
    eyes.forEach(e=>e.scale.y=t%3.6<.11?.002:.014)
-   slider.position.z=.17+(m===2?.1*Math.sin(t*2):0)
+   const smooth=x=>{const a=Math.max(0,Math.min(1,x));return a*a*(3-2*a)}
+   const travel=t<4?smooth((t-2)/2):t<6?1-.5*smooth((t-4)/2):.5*(1-smooth((t-6)/2))
+   slider.position.z=.17+(m===2?.1*travel:0)
    for(const {s,palm,upper,lower} of arms){
      const shoulder=v(s*.36,1.27,0).add(person.position)
      const hand=v(.115*s,.85,s===1?.68+slider.position.z:.48)
@@ -87,6 +89,7 @@ export function createStage(canvas){
      if(s===1){
        if(m===0){hand.set(.23,.876,.295);palm.rotation.y=.55*Math.sin(t*3)}
        if(m===1)hand.lerp(v(.37,1.73,.10).add(person.position),amount)
+       if(m===2)hand.set(.115,.84,.63+slider.position.z)
        if(m===3){hand.lerp(v(.74+.085*Math.sin(beat),1.92,.37),amount);palm.rotation.x=-1.5*amount}
        if(m===4)hand.set(.52,.83+.045*Math.cos(beat),.865)
      }
@@ -96,7 +99,7 @@ export function createStage(canvas){
      const elbow=shoulder.clone().lerp(hand,.5).addScaledVector(pole,Math.sqrt(Math.max(.01,.505**2-len**2/4)))
      limb(upper,shoulder,elbow);limb(lower,elbow,hand)
    }
-   const w=canvas.clientWidth,h=canvas.clientHeight
+   const w=output?.width||canvas.clientWidth,h=output?.height||canvas.clientHeight
    if(!w||!h)return
    if(canvas.width!==Math.floor(w*renderer.getPixelRatio())||canvas.height!==Math.floor(h*renderer.getPixelRatio()))renderer.setSize(w,h,false)
    camera.aspect=w/h;camera.updateProjectionMatrix()
