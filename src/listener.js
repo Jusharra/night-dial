@@ -1,11 +1,18 @@
 import {gsap} from 'gsap'
+import {ink,drawSleeve} from './resident-art.js'
 
 const catalogUrl='https://cfftjhiftudddynelabb.supabase.co/functions/v1/night-dial-listener'
 const $=id=>document.getElementById(id)
-const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches
-const element=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node}
+const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
 const artistHref=artist=>'/artist/?id='+encodeURIComponent(artist.slug)
 const duration=seconds=>seconds>=60?`${Math.floor(seconds/60)} min`:`${seconds} sec`
+const number=n=>String(n).padStart(2,'0')
+function element(tag,cls,text){
+  const node=document.createElement(tag)
+  if(cls)node.className=cls
+  if(text!==undefined)node.textContent=text
+  return node
+}
 
 async function catalog(){
   const response=await fetch(catalogUrl,{signal:AbortSignal.timeout(12000)})
@@ -15,92 +22,257 @@ async function catalog(){
   return data.artists
 }
 function animate(){
-  if(reduceMotion)return
-  gsap.from('.hero-copy > *, .page-hero h1, .page-hero .eyebrow',{opacity:0,y:24,duration:.85,stagger:.10,ease:'power3.out'})
-  const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){gsap.from(entry.target,{opacity:0,y:22,duration:.65,ease:'power2.out'});observer.unobserve(entry.target)}}},{threshold:.12})
-  document.querySelectorAll('[data-reveal]').forEach(node=>observer.observe(node))
-  const hero=document.querySelector('.hero')
-  hero?.addEventListener('pointermove',event=>{
-    const bounds=hero.getBoundingClientRect()
-    gsap.to('.dial-orbit',{x:(event.clientX-bounds.width/2)*.045,y:(event.clientY-bounds.height/2)*.03,duration:.7,overwrite:true})
-  })
-}
-async function animateDial(){
-  const canvas=$('dial-canvas'),hero=document.querySelector('.hero')
-  if(reduceMotion||!canvas||!hero||!canvas.getContext('webgl2'))return
-  try{
-    const THREE=await import('three')
-    const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true})
-    renderer.setPixelRatio(Math.min(devicePixelRatio,1.5))
-    const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(45,1,.1,20),rings=new THREE.Group()
-    camera.position.z=6;scene.add(rings)
-    for(let i=0;i<12;i++){
-      const geometry=new THREE.TorusGeometry(1.18+i*.075,.006,4,100),material=new THREE.MeshBasicMaterial({color:0xffa06b,transparent:true,opacity:.35-i*.013})
-      const ring=new THREE.Mesh(geometry,material);ring.rotation.x=i*.052;rings.add(ring)
+  if(reduceMotion.matches)return
+  gsap.from('.hero-copy > *',{opacity:0,y:14,duration:.6,stagger:.065,ease:'power3.out',clearProps:'opacity,transform'})
+  const observer=new IntersectionObserver(entries=>{
+    for(const entry of entries)if(entry.isIntersecting){
+      gsap.from(entry.target,{opacity:0,y:16,duration:.55,ease:'power2.out',clearProps:'opacity,transform'})
+      observer.unobserve(entry.target)
     }
-    const resize=()=>{renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);camera.aspect=canvas.clientWidth/canvas.clientHeight;camera.updateProjectionMatrix()}
-    const sizing=new ResizeObserver(resize);sizing.observe(canvas);resize()
-    let visible=true;new IntersectionObserver(([entry])=>{visible=entry.isIntersecting}).observe(hero)
-    hero.addEventListener('pointermove',event=>{const rect=hero.getBoundingClientRect();gsap.to(rings.rotation,{x:(event.clientY-rect.top)/rect.height*.6-.25,y:(event.clientX-rect.left)/rect.width*.8-.4,duration:1,overwrite:true})})
-    renderer.setAnimationLoop(time=>{if(visible){rings.rotation.z=time*.00008;renderer.render(scene,camera)}})
-  }catch{/* The CSS dial remains available when WebGL is unavailable. */}
+  },{threshold:.1})
+  document.querySelectorAll('[data-reveal]').forEach(node=>observer.observe(node))
 }
-function player(){
-  const dialog=$('performance-dialog'),video=$('performance-player'),motion=$('hero-motion')
+function player(syncMotion){
+  const dialog=$('performance-dialog'),video=$('performance-player')
   $('close-performance').addEventListener('click',()=>dialog.close())
-  dialog.addEventListener('close',()=>{video.pause();video.removeAttribute('src');video.load();if(motion?.dataset.resume==='true')motion.play().catch(()=>{})})
-  dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
+  dialog.addEventListener('close',()=>{
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+    syncMotion()
+  })
+  dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close()})
+  video.addEventListener('error',()=>{
+    $('player-status').textContent='This playback link is unavailable. Refresh the page for the latest releases.'
+  })
   return (release,artist)=>{
-    if(motion){motion.dataset.resume=String(!motion.paused);motion.pause()}
-    $('dialog-title').textContent=release.title;$('dialog-artist').textContent=artist.name+' · '+duration(release.seconds)
-    video.src=release.url;dialog.showModal();video.play().catch(()=>{})
+    $('player-status').textContent=''
+    $('dialog-title').textContent=release.title
+    $('dialog-artist').textContent=artist.name+' · '+duration(release.seconds)
+    dialog.showModal()
+    syncMotion()
+    video.src=release.url
+    video.muted=false
+    video.play().catch(()=>{/* Native playback controls remain available. */})
   }
 }
 function releaseCard(release,artist,open){
   const card=element('article','release-card'),visual=element('button','release-visual '+release.orientation)
-  visual.type='button';visual.setAttribute('aria-label','Watch '+release.title+' by '+artist.name)
-  const preview=element('video');preview.muted=true;preview.playsInline=true;preview.preload='metadata';preview.src=release.url+'#t=1';preview.setAttribute('aria-hidden','true')
-  visual.append(preview,element('span','release-tags',release.orientation==='vertical'?'Short · '+duration(release.seconds):release.format+' · '+duration(release.seconds)),element('span','play-circle','▶'))
-  visual.addEventListener('click',()=>open(release,artist));card.append(visual)
-  const info=element('div','release-info'),copy=element('div');copy.append(element('h3','',release.title),element('p','',artist.name+' · '+artist.genre))
-  const link=element('a','','Artist ↗');link.href=artistHref(artist);info.append(copy,link);card.append(info);return card
+  visual.type='button'
+  visual.setAttribute('aria-label','Watch '+release.title+' by '+artist.name)
+  visual.style.setProperty('--ink',ink(artist.id))
+  const preview=element('video')
+  preview.muted=true
+  preview.playsInline=true
+  preview.preload='metadata'
+  preview.setAttribute('aria-hidden','true')
+  // Keep offscreen releases from downloading as the catalog grows.
+  const observer=new IntersectionObserver(entries=>{
+    if(!entries.some(e=>e.isIntersecting))return
+    preview.src=release.url+'#t=1'
+    observer.disconnect()
+  },{rootMargin:'300px'})
+  observer.observe(visual)
+  const tag=release.orientation==='vertical'?'Short':release.format
+  visual.append(preview,element('span','release-tags',tag+' · '+duration(release.seconds)),element('span','play-circle','▶'))
+  visual.addEventListener('click',()=>open(release,artist))
+  const info=element('div','release-info'),copy=element('div')
+  copy.append(element('h3','',release.title),element('p','',[artist.name,artist.genre].filter(Boolean).join(' · ')))
+  const link=element('a','','Artist ↗')
+  link.href=artistHref(artist)
+  info.append(copy,link)
+  card.append(visual,info)
+  return card
 }
-function artistRow(artist,i){
-  const row=element('a','artist-row');row.href=artistHref(artist)
-  const avatar=element('span','artist-avatar');avatar.style.setProperty('--artist-hue',String(i*52+16))
-  if(artist.slug==='sol-vale'){const image=element('img');image.src='/sol.png';image.alt='';avatar.append(image)}
-  else avatar.append(element('b','',artist.name.split(' ').map(s=>s[0]).slice(0,2).join('')))
-  row.append(element('span','artist-count',String(i+1).padStart(2,'0')),avatar,element('strong','',artist.name),element('span','artist-show',artist.show||''),element('span','artist-genre',artist.genre||''),element('span','artist-arrow','↗'))
-  return row
+function residentButton(artist,index,choose){
+  const button=element('button','resident')
+  button.type='button'
+  button.style.setProperty('--ink',ink(artist.id))
+  button.setAttribute('aria-controls','booth')
+  const disc=element('span','mini-record'),info=element('span','resident-label')
+  disc.setAttribute('aria-hidden','true')
+  disc.append(element('i','',number(index+1)))
+  info.append(element('strong','',artist.name),element('span','',artist.genre))
+  button.append(disc,info)
+  button.addEventListener('click',()=>choose(index))
+  return button
 }
-export async function initHome(){
-  animate();animateDial();const open=player()
-  try{
-    const artists=await catalog(),all=artists.flatMap(artist=>artist.releases.map(release=>({artist,release})))
-    all.sort((a,b)=>String(b.release.publishedAt).localeCompare(String(a.release.publishedAt)))
-    $('artist-roster').replaceChildren(...artists.map(artistRow))
-    if(all.length)$('release-grid').replaceChildren(...all.map(({artist,release})=>releaseCard(release,artist,open)))
-    else $('release-grid').replaceChildren(element('p','release-placeholder','New performances are coming soon.'))
-    const feature=all.find(({release})=>release.orientation==='landscape'&&release.format==='Promo')||all[0]
-    if(!feature){$('watch-feature').textContent='Performances coming soon';$('catalog-status').textContent='No published performances yet.';return}
-    const {artist,release}=feature,button=$('watch-feature'),motion=$('hero-motion'),toggle=$('motion-toggle')
-    $('featured-name').textContent=artist.name+' · '+(artist.show||release.title);$('featured-duration').textContent=duration(release.seconds)
-    button.replaceChildren(document.createTextNode('Watch '+(artist.show||release.title)+' '+(release.format==='Promo'?'promo':'set')),element('span','','▶'));button.disabled=false
-    button.addEventListener('click',()=>open(release,artist));$('catalog-status').textContent='Published performances ready.'
-    if(!reduceMotion&&release.format==='Promo'&&release.orientation==='landscape'){
-      motion.src=release.url;motion.muted=true;motion.addEventListener('playing',()=>motion.classList.add('is-playing'));toggle.hidden=false
-      motion.play().catch(()=>{toggle.textContent='▶';toggle.setAttribute('aria-label','Play background motion')})
-      toggle.addEventListener('click',()=>{if(motion.paused){motion.play().catch(()=>{});toggle.textContent='Ⅱ';toggle.setAttribute('aria-label','Pause background motion')}else{motion.pause();toggle.textContent='▶';toggle.setAttribute('aria-label','Play background motion')}})
+function createBooth(mode){
+  const hero=$('booth'),motion=$('hero-motion'),toggle=$('motion-toggle'),deck=$('deck')
+  const sleeve=element('canvas')
+  $('sleeve').append(sleeve)
+  let active={id:1,name:'Night Dial',show:'Night Dial'},scene,selectBy=()=>{}
+  let visible=true,paused=reduceMotion.matches,autoPreview=false,drag=null
+  const canMove=()=>visible&&!document.hidden&&!paused&&!$('performance-dialog').open
+  function syncMotion(){
+    const play=canMove()
+    scene?.setPlaying(play)
+    if(play&&autoPreview)motion.play().catch(()=>{/* Poster or first frame remains visible. */})
+    else motion.pause()
+    hero.classList.toggle('is-paused',paused)
+    toggle.setAttribute('aria-label',paused?'Play booth motion':'Pause booth motion')
+  }
+  const open=player(syncMotion)
+  drawSleeve(sleeve,active)
+  toggle.hidden=false
+  toggle.addEventListener('click',()=>{paused=!paused;syncMotion()})
+  reduceMotion.addEventListener('change',()=>{paused=reduceMotion.matches;syncMotion()})
+  document.addEventListener('visibilitychange',syncMotion)
+  new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;syncMotion()}).observe(hero)
+  syncMotion()
+  // Rendering never blocks playback, artist selection or keyboard controls.
+  const canvas=$('deck-canvas')
+  function fallback(){scene?.dispose();scene=null;deck.classList.remove('has-webgl')}
+  canvas.addEventListener('webglcontextlost',fallback)
+  if(canvas.getContext('webgl2',{alpha:true,antialias:true})){
+    import('./turntable.js').then(({createDeck})=>{
+      scene=createDeck(canvas)
+      scene.setArtist(active)
+      scene.setPlaying(canMove())
+      deck.classList.add('has-webgl')
+    }).catch(fallback)
+  }
+  hero.addEventListener('pointermove',event=>{
+    if(!scene||!canMove()||reduceMotion.matches||event.pointerType==='touch')return
+    const rect=hero.getBoundingClientRect()
+    scene.look((event.clientX-rect.left)/rect.width-.5,(event.clientY-rect.top)/rect.height-.5)
+  })
+  hero.addEventListener('pointerleave',()=>scene?.look(0,0))
+  deck.addEventListener('pointerdown',event=>{
+    if(!event.isPrimary||event.button!==0||$('tuner').hidden)return
+    drag={id:event.pointerId,start:event.clientX}
+    deck.setPointerCapture(event.pointerId)
+  })
+  function jog(amount){
+    scene?.jog(amount)
+    deck.style.setProperty('--jog',amount+'rad')
+  }
+  deck.addEventListener('pointermove',event=>{
+    if(event.pointerId===drag?.id)jog((event.clientX-drag.start)*.02)
+  })
+  deck.addEventListener('pointerup',event=>{
+    if(event.pointerId!==drag?.id)return
+    const delta=event.clientX-drag.start
+    if(Math.abs(delta)>26)selectBy(delta<0?1:-1)
+  })
+  deck.addEventListener('lostpointercapture',()=>{drag=null;jog(0)})
+  function enableTuner(change){
+    selectBy=change
+    $('tuner').hidden=false
+    deck.classList.add('tunable')
+    $('next-dj').onclick=()=>selectBy(1)
+    $('previous-dj').onclick=()=>selectBy(-1)
+  }
+  function tune(artist,release){
+    active=artist
+    scene?.setArtist(artist)
+    $('disc-label').textContent=artist.name
+    document.documentElement.style.setProperty('--accent',ink(artist.id))
+    drawSleeve(sleeve,artist)
+    motion.pause()
+    motion.removeAttribute('src')
+    motion.removeAttribute('poster')
+    if(artist.slug==='sol-vale')motion.poster='/sol.png'
+    autoPreview=Boolean(release&&release.seconds<=60)
+    if(release)motion.src=release.url
+    motion.load()
+    hero.classList.toggle('with-media',Boolean(release||motion.poster))
+    hero.classList.toggle('portrait-video',release?.orientation==='vertical')
+    motion.onerror=()=>hero.classList.remove('with-media')
+    if(!paused&&!reduceMotion.matches)gsap.fromTo('.hero-media',{opacity:.5},{opacity:1,duration:.55,overwrite:true})
+    const watch=$('watch-feature'),link=$('artist-link'),featured=$('featured-name')
+    const artistPage=mode==='artist'
+    const title=artist.show||release?.title||artist.genre
+    featured.replaceChildren(element('strong','',artistPage?title:artist.name))
+    if(artist.genre&&(!artistPage||title!==artist.genre))featured.append(element('span','',artist.genre))
+    if(release)featured.append(element('span','',duration(release.seconds)))
+    else {if(!artistPage&&artist.show)featured.append(element('span','',artist.show));featured.append(element('span','','Releases coming soon'))}
+    if(mode==='home'){
+      link.href=artistHref(artist)
+      link.textContent='Artist profile ↗'
     }
-  }catch{$('catalog-status').textContent='The release catalog is temporarily unavailable.';$('release-grid').replaceChildren(element('p','release-placeholder','The release catalog is temporarily unavailable. Please check back shortly.'));$('watch-feature').textContent='Preview temporarily unavailable'}
+    if(release){
+      $('watch-label').textContent='Watch '+(title||'performance')+(release.format==='Promo'?' promo':'')
+      watch.disabled=false
+      watch.hidden=false
+      watch.onclick=()=>open(release,artist)
+      $('catalog-status').textContent='Ready to watch '+release.title+' by '+artist.name+'.'
+    }else{
+      watch.hidden=true
+      watch.onclick=null
+      $('catalog-status').textContent=artist.name+' has no published performances yet.'
+      if(artistPage){
+        link.href='/#performances'
+        link.textContent='Watch the collective ↗'
+      }
+    }
+    syncMotion()
+  }
+  return {open,tune,enableTuner}
 }
-export async function initArtist(){
-  animate();const open=player()
+function preferred(releases){
+  return releases.find(({release:r})=>r.orientation==='landscape'&&r.format==='Promo')||releases[0]
+}
+export async function initListener(mode){
+  animate()
+  const {open,tune,enableTuner}=createBooth(mode)
+  const grid=$('release-grid')||$('artist-releases'),roster=$('artist-roster')
+  const profile=mode==='artist'
   try{
-    const slug=new URLSearchParams(location.search).get('id'),artist=(await catalog()).find(a=>a.slug===slug)
-    if(!artist)throw Error('Artist unavailable')
-    document.title=artist.name+' — Night Dial';$('artist-name').textContent=artist.name;$('artist-description').textContent=artist.genre+' · '+artist.show
-    if(artist.slug==='sol-vale'){$('artist-portrait').src='/sol.png';$('artist-portrait').alt=artist.name;$('artist-portrait').hidden=false}
-    $('artist-releases').replaceChildren(...(artist.releases.length?artist.releases.map(r=>releaseCard(r,artist,open)):[element('p','release-placeholder','New performances are coming soon.')]))
-  }catch{$('artist-name').textContent='Artist unavailable';$('artist-description').textContent='Please return to the resident roster.';$('artist-releases').replaceChildren(element('p','release-placeholder','The release catalog is temporarily unavailable.'))}
+    const artists=await catalog()
+    if(!artists.length)throw Error('Empty catalog')
+    const slug=new URLSearchParams(location.search).get('id')
+    const current=profile?artists.find(a=>a.slug===slug):null
+    if(profile&&!current){
+      $('artist-name').textContent='Artist unavailable'
+      $('featured-name').textContent='Choose another DJ from the roster.'
+      $('watch-feature').hidden=true
+      $('artist-link').hidden=true
+      $('catalog-status').textContent='Artist unavailable.'
+      grid.replaceChildren(element('a','text-link','Back to residents ↗'))
+      grid.firstChild.href='/#residents'
+      return
+    }
+    const all=(profile?[current]:artists).flatMap(artist=>artist.releases.map(release=>({artist,release})))
+    all.sort((a,b)=>String(b.release.publishedAt).localeCompare(String(a.release.publishedAt)))
+    if(grid)grid.replaceChildren(...(all.length?all.map(({artist,release})=>releaseCard(release,artist,open)):[
+      element('p','release-placeholder',profile?'No releases from '+current.name+' yet.':'New performances are coming soon.')
+    ]))
+    const first=current||preferred(all)?.artist||artists[0]
+    let index=artists.indexOf(first)
+    function choose(i,fromRoster=false){
+      index=i
+      const artist=artists[i]
+      tune(artist,preferred(all.filter(row=>row.artist===artist))?.release)
+      if(roster){
+        for(const [n,node] of Array.from(roster.children).entries())node.setAttribute('aria-pressed',String(n===index))
+        const selected=roster.children[index]
+        roster.scrollTo({left:selected.offsetLeft-(roster.clientWidth-selected.clientWidth)/2,behavior:reduceMotion.matches?'instant':'smooth'})
+        if(fromRoster&&$('booth').getBoundingClientRect().top< -80)$('booth').scrollIntoView({block:'start'})
+      }
+    }
+    if(roster){
+      $('resident-count').textContent=number(artists.length)
+      roster.replaceChildren(...artists.map((artist,i)=>residentButton(artist,i,index=>choose(index,true))))
+    }
+    if(profile){
+      document.title=current.name+' — Night Dial'
+      $('artist-index').textContent='Resident DJ / '+number(index+1)
+      $('artist-name').textContent=current.name
+    }
+    if(artists.length>1&&mode!=='venues')enableTuner(delta=>{
+      const i=(index+delta+artists.length)%artists.length
+      if(profile)location.assign(artistHref(artists[i]))
+      else choose(i)
+    })
+    choose(index)
+  }catch{
+    const message='The release catalog is temporarily unavailable.'
+    $('catalog-status').textContent=message
+    $('featured-name').textContent=message
+    $('watch-feature').hidden=true
+    if(grid)grid.replaceChildren(element('p','release-placeholder',message))
+    if(roster&&roster.querySelector('button'))roster.prepend(element('p','loading','Please try again later.'))
+    if(profile)$('artist-name').textContent='Residents'
+  }
 }

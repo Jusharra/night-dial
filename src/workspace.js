@@ -1,5 +1,6 @@
 import {createStage} from './rehearsal.js'
 import {rooms,moves,angles} from './shots.js'
+import {ink} from './resident-art.js'
 
 export function mountWorkspace(transport={}){
  const $=id=>document.getElementById(id)
@@ -88,15 +89,15 @@ export function mountWorkspace(transport={}){
  function directoryView(){
    const artists=records('Artists',directory.records)
    return title('Night Dial / Resident roster','Artists','Choose a resident to enter their dedicated studio.',button('+ New artist','new-artist','primary'))+
-      '<div class="artist-grid">'+artists.map((r,index)=>{
+      '<div class="artist-grid">'+artists.map(r=>{
          const pic=portrait(r),shots=directory.shots.filter(s=>s.artist_id===r.id),approved=shots.filter(s=>s.state==='Approved').length
          const initials=name(r).split(' ').map(x=>x[0]).join('').slice(0,2)
-         return '<a class="artist-card" href="'+artistLink(r.id)+'"><div class="artist-art" style="background:radial-gradient(ellipse at 65% 20%, '+['#796043','#3a5b55','#665578','#725343','#496576'][index%5]+', #1c2c28 70%)">'+(pic?image(pic.id,'',name(r)):('<span class="monogram">'+e(initials)+'</span>'))+'</div><div class="artist-meta"><h2>'+e(name(r))+'</h2><p>'+e(r.data.Genre)+' · '+e(r.data.Show||'New resident')+'</p><div class="card-line"><span>'+approved+' / '+shots.length+' approved takes</span><span>Open studio ↗</span></div></div></a>'
+         return '<a class="artist-card" style="--artist-ink:'+ink(r.id)+'" href="'+artistLink(r.id)+'"><div class="artist-art '+(pic?'has-portrait':'record-sleeve')+'">'+(pic?image(pic.id,'',name(r)):('<span class="record-label"><span class="monogram">'+e(initials)+'</span></span>'))+'</div><div class="artist-meta"><h2>'+e(name(r))+'</h2><p>'+e(r.data.Genre)+' · '+e(r.data.Show||'New resident')+'</p><div class="card-line"><span>'+approved+' / '+shots.length+' approved takes</span><span>Open studio ↗</span></div></div></a>'
       }).join('')+'</div>'
  }
  function workspaceHeader(){
    const a=detail.artist,p=portrait(a,detail.assets),data=a.data
-   return '<div class="hero">'+(p?image(p.id):'')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.map(([k,label])=>'<a class="'+(route.tab===k?'active':'')+'" href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
+   return '<div class="hero" style="--artist-ink:'+ink(a.id)+'">'+(p?image(p.id):'<div class="studio-record" aria-hidden="true"><span></span></div>')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.map(([k,label])=>'<a class="'+(route.tab===k?'active':'')+'" href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
  }
  function stat(label,big,sub){return '<div class="stat"><small>'+e(label)+'</small><strong>'+e(big)+'</strong><p>'+e(sub)+'</p></div>'}
  function overview(){

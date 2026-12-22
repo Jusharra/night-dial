@@ -1,10 +1,38 @@
 ---
 import './listener.css'
-const {title='Night Dial',description='Night Dial is a virtual DJ collective and original music platform.'}=Astro.props
+const {title='Night Dial',description='A collective of virtual DJs. Explore the residents, meet the artists and watch original Night Dial performances.'}=Astro.props
 ---
-<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><meta name="description" content={description}/><meta name="theme-color" content="#101110"/><title>{title}</title></head><body>
-  <a class="skip-link" href="#main-content">Skip to content</a>
-  <header class="site-header"><a class="wordmark" href="/" aria-label="Night Dial home"><span class="brand-mark" aria-hidden="true"></span>NIGHT<span>DIAL.</span></a><nav aria-label="Main navigation"><a href="/#performances">Watch</a><a href="/#residents">Residents</a><a href="/venues/">Venues</a></nav><a class="owner-link" href="/admin/">Owner login <span>↗</span></a></header>
-  <div id="main-content"><slot/></div>
-  <footer class="site-footer"><a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true"></span>NIGHT<span>DIAL.</span></a><p>Independent virtual radio.</p><a href="/admin/">Studio login ↗</a><small>© {new Date().getFullYear()} Night Dial</small></footer>
-</body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta name="description" content={description}/>
+    <meta name="theme-color" content="#0a0a0b"/>
+    <title>{title}</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <header class="site-header">
+      <a class="wordmark" href="/" aria-label="Night Dial home"><span class="brand-mark" aria-hidden="true"></span>NIGHT DIAL</a>
+      <nav aria-label="Main navigation">
+        <a href="/#residents">Residents</a><a href="/#performances">Watch</a><a href="/venues/" aria-current={Astro.url.pathname.startsWith('/venues')?'page':undefined}>Venues</a>
+      </nav>
+      <a class="owner-link" href="/admin/">Owner login <span aria-hidden="true">↗</span></a>
+    </header>
+    <main id="main-content"><slot/></main>
+    <footer class="site-footer">
+      <a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true"></span>NIGHT DIAL</a>
+      <p>Independent virtual DJ collective</p>
+      <small>© {new Date().getFullYear()} Night Dial</small>
+    </footer>
+    <dialog id="performance-dialog" class="performance-dialog" aria-labelledby="dialog-title">
+      <div class="dialog-header">
+        <div><p class="eyebrow" id="dialog-artist">Night Dial</p><h2 id="dialog-title">Performance</h2></div>
+        <button id="close-performance" class="round-button" aria-label="Close performance">×</button>
+      </div>
+      <video id="performance-player" controls playsinline preload="metadata"></video>
+      <p id="player-status" role="status"></p>
+    </dialog>
+  </body>
+</html>

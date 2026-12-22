@@ -1,0 +1,57 @@
+---
+import StationTitle from './StationTitle.astro'
+const {mode='home'}=Astro.props
+const home=mode==='home', profile=mode==='artist'
+---
+<section class:list={['hero','hero-'+mode]} id="booth" aria-labelledby="hero-title">
+  <div class="hero-media" aria-hidden="true">
+    <div id="sleeve"></div>
+    <video id="hero-motion" muted playsinline loop preload="metadata"></video>
+  </div>
+  <div class="hero-copy">
+    {home ? <>
+      <p class="eyebrow"><span class="signal" aria-hidden="true"><i/><i/><i/><i/><i/></span> Virtual DJ collective</p>
+      <h1 id="hero-title"><span class="sr-only">Night Dial</span><StationTitle/></h1>
+    </> : profile ? <>
+      <a class="back-link" href="/#residents">← All residents</a>
+      <p class="eyebrow" id="artist-index">Resident DJ</p>
+      <h1 id="hero-title"><span id="artist-name">Night Dial</span></h1>
+    </> : <>
+      <p class="eyebrow">Night Dial for venues</p>
+      <h1 id="hero-title">Give the room<br/><em>a sound.</em></h1>
+      <p class="intro">Original DJ sets and visual performances for listening rooms, cafés, galleries and events.</p>
+    </>}
+    <div class="feature-info">
+      <p class="feature-line" id="featured-name" aria-live="polite">{home?'Original mixes and visual performances':profile?'Loading resident…':''}</p>
+      <div class="hero-actions">
+        <button id="watch-feature" class="primary" disabled>
+          <svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor" aria-hidden="true"><path d="M1 1l12 7-12 7Z"/></svg>
+          <span id="watch-label">Watch preview</span>
+        </button>
+        <a id="artist-link" class="text-link" href={profile? '#performances' : home? '#residents' : '#programming'}>
+          {profile?'Releases ↓':home?'Residents ↓':'Programming ↓'}
+        </a>
+      </div>
+      <p id="catalog-status" class="sr-only" role="status">Loading published performances.</p>
+    </div>
+  </div>
+  <div class="deck" id="deck" aria-hidden="true">
+    <div class="fallback-deck">
+      <div class="fallback-disc"><span id="disc-label">Night Dial</span></div><div class="fallback-arm"></div>
+    </div>
+    <canvas id="deck-canvas"></canvas>
+  </div>
+  <div class="deck-tools">
+    <div class="tuner" id="tuner" hidden>
+      <button class="round-button" id="previous-dj" aria-label="Previous resident">←</button>
+      <span class="dial-hint">Drag to change DJ</span>
+      <button class="round-button" id="next-dj" aria-label="Next resident">→</button>
+    </div>
+    <button id="motion-toggle" class="round-button" aria-label="Pause booth motion" hidden>
+      <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true" fill="currentColor">
+        <path class="pause-icon" d="M1 1h3.5v12H1zM7.5 1H11v12H7.5z"/>
+        <path class="play-icon" d="M1 0l11 7-11 7Z"/>
+      </svg>
+    </button>
+  </div>
+</section>
