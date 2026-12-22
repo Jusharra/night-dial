@@ -79,6 +79,7 @@ export function providerUrl(value:string){
  return u.href;
 }
 export async function mediaUrl(a:any,seconds=3600){
+ if(a.deletion_pending)throw new ApiError(409,"This asset is being removed.");
  if(a.source_path==="renders/after-hours.mp3"&&a.artist_id===1)return "https://nightdial.netlify.app/media/after-hours.mp3";
  if(a.backup_state!=="BackedUp"||a.storage_parts?.length!==1)throw new ApiError(409,"This original requires an online media copy.");
  const p=a.storage_parts[0];
@@ -86,9 +87,10 @@ export async function mediaUrl(a:any,seconds=3600){
 }
 export async function assetViews(rows:any[]){
  const result=rows.map(a=>({id:a.id,artist_id:a.artist_id,filename:a.filename,mime:a.mime,bytes:Number(a.bytes),
-   media_role:a.media_role,backup_state:a.backup_state,created_at:a.created_at,url:null as string|null,archived:a.storage_parts?.length>1}));
+   media_role:a.media_role,backup_state:a.deletion_pending?"Deleting":a.backup_state,created_at:a.created_at,url:null as string|null,archived:a.storage_parts?.length>1,deletion_pending:!!a.deletion_pending}));
  const paths:Record<string,{index:number,key:string}[]>={};
  rows.forEach((a,i)=>{
+   if(a.deletion_pending)return;
    if(a.source_path==="renders/after-hours.mp3"&&a.artist_id===1){result[i].url="https://nightdial.netlify.app/media/after-hours.mp3";return;}
    if(a.backup_state==="BackedUp"&&a.storage_parts?.length===1){const p=a.storage_parts[0];(paths[p.bucket]??=[]).push({index:i,key:p.key});}
  });

@@ -1,5 +1,7 @@
 import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now,requireFal} from "../_shared/studio.ts";
+import {readMp4Metadata,verifyDuration} from "../_shared/mp4.ts";
 const H3="https://queue.fal.run/minimax/h3-max/image-to-video",VEO="https://queue.fal.run/fal-ai/veo3.1/fast/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose",SCALE="https://queue.fal.run/fal-ai/workflow-utilities/scale-video";
+const MERGE="https://queue.fal.run/fal-ai/ffmpeg-api/merge-videos",SOUNDTRACK="https://queue.fal.run/fal-ai/ffmpeg-api/merge-audio-video";
 const safeError=(e:any)=>e instanceof ApiError?e.message:"The cloud worker could not complete this step.";
 async function fail(j:any,message:string,requestRejected=false){
  await jobChange(j.id,j.action==="Movement"&&!requestRejected?"Check provider":"Failed",{result_message:message});
@@ -40,6 +42,10 @@ async function finishRelease(j:any,d:any,a:any=null){
 }
 async function attachOutput(j:any,url:string){
  const d={...j.details,provider_output:providerUrl(url),result_asset_id:j.details.result_asset_id||crypto.randomUUID()};
+ if(j.action==="Export"){
+  try{const meta=await readMp4Metadata(d.provider_output);d.actual_duration_seconds=meta.seconds;if(!verifyDuration(meta,Number(d.seconds))){await jobChange(j.id,"Failed",{details:d,result_message:"Export rejected: video/audio runtime did not match "+d.seconds+" seconds. Open or delete the provider output before retrying."});return;}}
+  catch{await jobChange(j.id,"Failed",{details:d,result_message:"Could not verify the exported MP4 duration. Review or delete the provider output before retrying."});return;}
+ }
  j=await jobChange(j.id,"Downloading",{details:d,result_message:"Saving and verifying the provider output."});
  if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Downloading");
  try{
@@ -66,7 +72,7 @@ async function submitVisual(j:any,key:string){
   await fail(j,"Storage capacity is too low for another take. No provider request was submitted.",true);return;
  }
  try{await requireFal(key);}catch(e){await fail(j,safeError(e)+" No provider request was submitted.",true);return;}
- let body:any, endpoint:string;
+ let body:any, endpoint:string,details={...j.details};
  if(j.action==="Movement"){
   const frame=await asset(j.artist_id,j.details.frame_asset_id);
   if(j.details.model==="veo-3.1-fast"){
@@ -75,28 +81,46 @@ async function submitVisual(j:any,key:string){
   }else{body={image_url:await mediaUrl(frame,21600),prompt:j.details.prompt,duration:8,resolution:"1080P"};endpoint=H3;}
  }else{
   const d=j.details,seconds=d.seconds,videoUrls=await Promise.all(d.shots.map(async(s:any)=>mediaUrl(await asset(j.artist_id,s.video_asset_id),21600)));
-  const audio=await mediaUrl(await asset(j.artist_id,d.audio_id),21600);
-  // Use shorter beat-aligned cuts when a promo has more selected takes.
-  const cutSeconds=seconds<3600&&videoUrls.length>Math.ceil(seconds/8)?4:8;
-  const frames=Array.from({length:Math.ceil(seconds/cutSeconds)},(_,i)=>({timestamp:i*cutSeconds*1000,duration:Math.min(cutSeconds*1000,seconds*1000-i*cutSeconds*1000),url:videoUrls[i%videoUrls.length]}));
-  body={tracks:[{id:"performance",type:"video",keyframes:frames},{id:"soundtrack",type:"audio",keyframes:[{timestamp:0,duration:seconds*1000,url:audio}]}]};endpoint=COMPOSE;
+  details.postprocess_stage="reel";
+  if(seconds===3600){body={video_urls:videoUrls,target_fps:30,resolution:{width:1280,height:720}};endpoint=MERGE;}
+  else{
+   const cutSeconds=videoUrls.length>Math.ceil(seconds/8)?4:8;
+   const frames=Array.from({length:Math.ceil(seconds/cutSeconds)},(_,i)=>({timestamp:i*cutSeconds*1000,duration:Math.min(cutSeconds*1000,seconds*1000-i*cutSeconds*1000),url:videoUrls[i%videoUrls.length]}));
+   body={tracks:[{id:"performance",type:"video",keyframes:frames}]};endpoint=COMPOSE;
+  }
  }
  // Claim before submitting. A timeout or interrupted submission never causes
  // an automatic second billable request.
- const claim=checked(await db.from("artist_jobs").update({state:"Submitting"}).eq("id",j.id).eq("state","Queued").select().single());
+ const claim=checked(await db.from("artist_jobs").update({state:"Submitting",details}).eq("id",j.id).eq("state","Queued").select().single());
  if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Submitting");
  try{
   const remote=await fal(endpoint,key,body);
   if(!remote.status_url||!remote.response_url)throw new ApiError(502,"Provider returned no queue handle.");
-  await jobChange(claim.id,"Rendering",{details:{...j.details,provider:remote},result_message:null});
+  await jobChange(claim.id,"Rendering",{details:{...details,provider:remote},result_message:null});
   if(j.action==="Movement")await shotChange(j.artist_id,j.shot_no,"Rendering",{provider_job:remote,issue:null});
  }catch(e){
   const rejected=e instanceof ApiError&&[401,402,403].includes(e.status);
   await fail(claim,safeError(e)+(rejected?" The provider rejected the request.":" Check fal account history before retrying."),rejected);
  }
 }
+async function submitSoundtrack(j:any,url:string,key:string){
+ const source=providerUrl(url),d=j.details,target=d.seconds===3600?d.shots.length*8:Number(d.seconds);
+ // Reject a reel with missing or stretched footage before paying to add audio.
+ try{const m=await readMp4Metadata(source);if(Math.abs(m.video-target)>Math.max(.3,d.seconds===3600?d.shots.length*.15:.3))throw Error("Unexpected reel runtime");}
+ catch{await jobChange(j.id,"Failed",{details:{...d,provider_output:source},result_message:"The visual reel did not match the selected movement timing. Review or delete its output before retrying."});return;}
+ const audio=await mediaUrl(await asset(j.artist_id,d.audio_id),21600);
+ const details={...d,reel_provider:d.provider,reel_output:source,postprocess_stage:"soundtrack"};delete details.provider;
+ j=await jobChange(j.id,"Submitting",{details,result_message:"Matching the moving visual reel to the soundtrack."});
+ try{
+  const remote=await fal(SOUNDTRACK,key,{video_url:source,audio_url:audio,start_offset:0,video_fill:d.seconds===3600?"loop":"none"});
+  if(!remote.status_url||!remote.response_url)throw new ApiError(502,"The soundtrack request returned no queue handle.");
+  await jobChange(j.id,"Rendering",{details:{...details,provider:remote},result_message:"Encoding the soundtrack and moving footage."});
+ }catch(e){await jobChange(j.id,"Failed",{details:{...details,provider_output:source},result_message:safeError(e)+" The visual reel is available; check fal history before retrying."});}
+}
 async function submitScale(j:any,url:string,key:string){
  const source=providerUrl(url),vertical=j.details.postprocess==="vertical";
+ try{const metadata=await readMp4Metadata(source);if(!verifyDuration(metadata,Number(j.details.seconds)))throw Error("Unexpected composition duration");}
+ catch{await jobChange(j.id,"Failed",{details:{...j.details,provider_output:source},result_message:"The composed video and audio durations do not match the release. Review or delete the output before resizing."});return;}
  const details={...j.details,composition_provider:j.details.provider,composition_output:source,postprocess_stage:"scale"};
  delete details.provider;
  // Store the completed composition and claim the separate resize before paying.
@@ -111,6 +135,7 @@ async function advanceVisual(j:any,key:string){
  if(j.state==="Submitting"){
   if(j.details.provider)await jobChange(j.id,"Rendering");
   else if(j.details.postprocess_stage==="scale")await jobChange(j.id,"Failed",{details:{...j.details,provider_output:j.details.composition_output},result_message:"Resize submission is uncertain. The original composition is available; check fal history before retrying."});
+  else if(j.details.postprocess_stage==="soundtrack")await jobChange(j.id,"Failed",{details:{...j.details,provider_output:j.details.reel_output},result_message:"Soundtrack submission is uncertain. The visual reel is available; check fal history before retrying."});
   else await fail(j,"The previous request has no confirmed provider handle. Check fal history before resubmitting.");
   return;
  }
@@ -122,9 +147,10 @@ async function advanceVisual(j:any,key:string){
   if(["IN_QUEUE","IN_PROGRESS"].includes(status.status))return;
   if(status.status!=="COMPLETED"){await fail(j,"The provider returned an unsuccessful job status.");return;}
   const result=await fal(p.response_url,key);
-  const scaled=j.details.postprocess_stage==="scale";
-  const url=j.action==="Movement"||scaled?result.video?.url:result.video_url;
+  const stage=j.details.postprocess_stage,scaled=stage==="scale";
+  const url=result.video?.url||result.video_url;
   if(!url)throw new ApiError(502,"Provider output is missing.");
+  if(j.action==="Export"&&stage==="reel"){await submitSoundtrack(j,url,key);return;}
   if(j.action==="Export"&&j.details.postprocess&&!scaled){await submitScale(j,url,key);return;}
   if(scaled){
    const vertical=j.details.postprocess==="vertical";
@@ -149,6 +175,38 @@ async function produceAudio(j:any,key:string){
   await jobChange(j.id,"Done",{result_asset_id:a.id,result_message:"Cloud backup verified."});
  }catch(e){await fail(claim,safeError(e)+" No automatic paid retry.");}
 }
+async function finishSceneFrame(j:any,a:any){
+ const d=j.details;
+ const existing=checked(await db.from("artist_scene_frames").select("approved").eq("artist_id",j.artist_id).eq("room",d.room).eq("angle",d.angle).eq("asset_id",a.id).maybeSingle());
+ if(!existing)checked(await db.from("artist_scene_frames").insert({artist_id:j.artist_id,room:d.room,angle:d.angle,asset_id:a.id,approved:false}));
+ const attached=checked(await db.from("movement_shots").update({state:"Draft",frame_asset_id:a.id,issue:null,updated_at:now()}).eq("artist_id",j.artist_id).eq("shot_no",j.shot_no).eq("updated_at",d.shot_updated_at).in("state",["Draft","Ready"]).select("shot_no"));
+ if(attached.length)checked(await db.from("movement_history").insert({artist_id:j.artist_id,shot_no:j.shot_no,action:"Draft",occurred_at:now(),detail:"Generated scene frame awaits owner approval"}));
+ await jobChange(j.id,"Done",{result_asset_id:a.id,result_message:attached.length?"Scene frame backed up and ready for your approval.":"Scene frame backed up to the scene library. Choose it for your next draft."});
+}
+async function produceSceneFrame(j:any){
+ const d=j.details,existing=checked(await db.from("artist_assets").select("*").eq("artist_id",j.artist_id).eq("id",d.result_asset_id).maybeSingle());
+ if(existing){await finishSceneFrame(j,existing);return;}
+ if(j.state!=="Queued"){await jobChange(j.id,"Failed",{result_message:"Previous image generation was interrupted. Check OpenAI billing before requesting again."});return;}
+ const key=await secret("OPENAI_API_KEY");if(!key){await jobChange(j.id,"Failed",{result_message:"OpenAI key required. No request submitted."});return;}
+ if(await bytesUsed()+8_000_000>limit){await jobChange(j.id,"Failed",{result_message:"Insufficient private storage. No request submitted."});return;}
+ const ref=await asset(j.artist_id,d.reference_asset_id),part=ref.storage_parts?.[0];
+ if(ref.backup_state!=="BackedUp"||ref.storage_parts.length!==1||!ref.mime.startsWith("image/")){await jobChange(j.id,"Failed",{result_message:"Artist reference unavailable. No request submitted."});return;}
+ const original=checked(await db.storage.from(part.bucket).download(part.key));
+ const claim=checked(await db.from("artist_jobs").update({state:"Submitting"}).eq("id",j.id).eq("state","Queued").select().single());
+ try{
+  const form=new FormData();form.set("model","gpt-image-2.6-flare");form.set("image",new Blob([original],{type:ref.mime}),ref.filename);form.set("prompt",d.prompt);form.set("size","2048x1152");form.set("quality","medium");form.set("output_format","jpeg");form.set("output_compression","90");
+  const r=await fetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{Authorization:"Bearer "+key},body:form,signal:AbortSignal.timeout(110000)});
+  if(!r.ok)throw new ApiError(r.status,"OpenAI image request returned HTTP "+r.status+". Review key, model access or billing.");
+  const result=await r.json(),encoded=result.data?.[0]?.b64_json;if(!encoded)throw new ApiError(502,"OpenAI returned no image.");
+  const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+  const a=await backupBytes(j.artist_id,"Opening frame","Scene "+(d.room+1)+" - camera "+(d.angle+1)+" - "+j.id+".jpg","image/jpeg",bytes.buffer,undefined,d.result_asset_id);
+  await finishSceneFrame(claim,a);
+ }catch(e){
+  const saved=checked(await db.from("artist_assets").select("*").eq("artist_id",j.artist_id).eq("id",d.result_asset_id).maybeSingle());
+  if(saved){await jobChange(j.id,"Downloading",{result_message:"Image saved; finalizing scene reference."});return;}
+  await jobChange(j.id,"Failed",{result_message:safeError(e)+" No automatic paid retry."});
+ }
+}
 Deno.serve(async req=>{
  if(req.method!=="POST")return json({error:"Use POST."},405);
  const stamp=req.headers.get("x-night-dial-timestamp")||"",signature=req.headers.get("x-night-dial-signature")||"";
@@ -160,13 +218,14 @@ Deno.serve(async req=>{
  if(!await crypto.subtle.verify("HMAC",key,bytes,new TextEncoder().encode(stamp)))return json({error:"Worker authentication required."},401);
  const claimed=checked(await db.rpc("studio_claim_worker"));if(!claimed)return json({status:"busy"});
  try{
-  const jobs=checked(await db.from("artist_jobs").select("*").in("action",["Movement","Export","Music","Voice"]).in("state",["Submitting","Rendering","Downloading","Queued"]).lte("due_at",now()).order("id").limit(45));
+  const jobs=checked(await db.from("artist_jobs").select("*").in("action",["Movement","Export","Music","Voice","Scene frame"]).in("state",["Submitting","Rendering","Downloading","Queued"]).lte("due_at",now()).order("id").limit(45));
   const active=jobs.find(j=>j.state!=="Queued");
   const j=active||jobs[0];if(!j)return json({status:"idle"});
   if(["Movement","Export"].includes(j.action)){
     const key=await secret("FAL_KEY");if(!key)return json({status:"fal key required"});
     if(j.state==="Queued")await submitVisual(j,key);else await advanceVisual(j,key);
-  }else{
+  }else if(j.action==="Scene frame")await produceSceneFrame(j);
+  else{
     if(j.state!=="Queued")await fail(j,"Previous audio generation interrupted. Check the provider before retrying.");
     else {const key=await secret("ELEVENLABS_API_KEY");if(key)await produceAudio(j,key);}
   }

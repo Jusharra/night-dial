@@ -6,16 +6,59 @@ const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold on
 const kinds=["Artists","Releases","Events","Distribution","Licenses","Income","Contacts"];
 const roles=["Reference","Opening frame","Movement clip","Music","Set","Promo","Voice","Source"];
 const mediaTypes=["image/png","image/jpeg","video/mp4","audio/mpeg","audio/wav","audio/x-wav"];
-const byMime=(a:any,prefix:string)=>{if(!a.mime.startsWith(prefix))throw new ApiError(400,"Choose the requested media type.");return a;};
+const byMime=(a:any,prefix:string)=>{if(a.deletion_pending)throw new ApiError(409,"This asset is being removed.");if(!a.mime.startsWith(prefix))throw new ApiError(400,"Choose the requested media type.");return a;};
 const int=(x:any,min=1,max=100000000)=>{const n=Number(x);if(!Number.isInteger(n)||n<min||n>max)throw new ApiError(400,"Invalid numeric selection.");return n;};
+const sceneRoom=(d:any)=>Number.isInteger(d.room)?d.room:Math.max(0,ROOMS.findIndex(r=>r.toLowerCase()===String(d.location).toLowerCase()));
+async function sceneProfile(aid:number,room:number){return checked(await db.from("artist_scene_profiles").select("*").eq("artist_id",aid).eq("room",room).maybeSingle());}
+async function sceneFrame(aid:number,room:number,angle:number,requested:string|null|undefined,existing?:string){
+ const rows=checked(await db.from("artist_scene_frames").select("*").eq("artist_id",aid).eq("room",room).order("created_at",{ascending:false}));
+ if(requested!==undefined){
+  if(!requested)return null;
+  if(!rows.some(r=>r.asset_id===requested))throw new ApiError(400,"Choose a frame assigned to this scene, or upload one.");
+  return requested;
+ }
+ if(existing&&rows.some(r=>r.asset_id===existing&&r.angle===angle))return existing;
+ return (rows.find(r=>r.angle===angle&&r.approved)||rows.find(r=>r.approved)||rows.find(r=>r.angle===angle)||rows[0])?.asset_id||null;
+}
+async function registerSceneFrame(aid:number,d:any,id:string,approved=false){
+ const room=sceneRoom(d),angle=int(d.angle??0,0,2),a=byMime(await asset(aid,id),"image/");
+ if(a.backup_state!=="BackedUp")throw new ApiError(409,"Back up the scene frame first.");
+ const assigned=checked(await db.from("artist_scene_frames").select("room").eq("artist_id",aid).eq("asset_id",id));
+ if(assigned.length&&!assigned.some(r=>r.room===room))throw new ApiError(409,"This image belongs to another scene. Choose or create an image for the selected setting.");
+ const existing=checked(await db.from("artist_scene_frames").select("approved").eq("artist_id",aid).eq("room",room).eq("angle",angle).eq("asset_id",id).maybeSingle());
+ checked(await db.from("artist_scene_frames").upsert({artist_id:aid,room,angle,asset_id:id,approved:approved||!!existing?.approved},{onConflict:"artist_id,room,angle,asset_id"}));
+}
 async function direction(aid:number,b:any){
  const a=(await artist(aid)).data,room=int(b.room??0,0,11),angle=int(b.angle??0,0,2),move=int(b.move??5,0,5),bpm=int(b.bpm??120,60,180);
- const d={label:String(b.label||"New movement").slice(0,100),location:String(b.location||ROOMS[room]).slice(0,120),
+ const profile=await sceneProfile(aid,room);
+ const d={label:String(b.label||"New movement").slice(0,100),location:ROOMS[room],
   room,angle,move,bpm,action:String(b.action||"").slice(0,600),extra:String(b.extra||"").slice(0,600)};
  const prompt=["Eight-second cinematic 16:9 take of "+a.Name+". Preserve the attached reference identity, face, hair, wardrobe, and equipment.",
   "Setting: "+d.location+". Camera: "+ANGLES[angle]+".","Performance at "+bpm+" BPM ("+a.Genre+"): "+MOVES[move]+".",
-  "Natural full-body rhythm, realistic hand contact, stable anatomy and equipment. No dialogue, titles, logos or cuts.",d.action,d.extra].filter(Boolean).join(" ").slice(0,1800);
+  "Natural full-body rhythm, realistic hand contact, stable anatomy and equipment. No dialogue, titles, logos or cuts.",profile?.look?"Scene continuity: "+profile.look.slice(0,400):"",d.action,d.extra].filter(Boolean).join(" ").slice(0,1800);
  return {direction:d,prompt};
+}
+async function saveSceneProfile(aid:number,x:any){
+ await workspace(aid);const room=int(x.room,0,11),reference=x.reference_asset_id?byMime(await asset(aid,x.reference_asset_id),"image/"):null;
+ if(reference&&reference.backup_state!=="BackedUp")throw new ApiError(409,"Choose a verified reference image.");
+ const profile=checked(await db.from("artist_scene_profiles").upsert({artist_id:aid,room,look:String(x.look||"").slice(0,1200),reference_asset_id:reference?.id||null,updated_at:now()},{onConflict:"artist_id,room"}).select().single());
+ const drafts=checked(await db.from("movement_shots").select("shot_no,direction,updated_at").eq("artist_id",aid).in("state",["Draft","Ready"]));
+ for(const s of drafts.filter(s=>sceneRoom(s.direction)===room)){
+  const d=await direction(aid,{...s.direction,room});checked(await db.from("movement_shots").update({...d,updated_at:now()}).eq("artist_id",aid).eq("shot_no",s.shot_no).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]));
+ }
+ return profile;
+}
+async function queueSceneFrame(aid:number,i:number,x:any){
+ const s=await shot(aid,i);if(!["Draft","Ready"].includes(s.state)||x.confirm!=="GENERATE_FRAME")throw new ApiError(409,"Save an editable shot and confirm the image-generation request.");
+ if(!await secret("OPENAI_API_KEY"))throw new ApiError(409,"Connect OpenAI in Settings first.");
+ if(await bytesUsed()+8_000_000>limit)throw new ApiError(409,"Free storage space before generating a scene frame.");
+ const a=(await artist(aid)).data,room=sceneRoom(s.direction),angle=int(s.direction.angle??0,0,2),profile=await sceneProfile(aid,room);
+ const fallback=checked(await db.from("artist_assets").select("id").eq("artist_id",aid).eq("media_role","Reference").eq("backup_state","BackedUp").order("created_at").limit(1));
+ const refId=x.reference_asset_id||profile?.reference_asset_id||a.PortraitAsset||fallback[0]?.id;
+ if(!refId)throw new ApiError(409,"Upload the artist reference first.");
+ const ref=byMime(await asset(aid,refId),"image/");await mediaUrl(ref);
+ const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600)].filter(Boolean).join(" ");
+ return checked(await db.from("artist_jobs").insert({artist_id:aid,shot_no:i,action:"Scene frame",state:"Queued",due_at:now(),details:{title:ROOMS[room]+" · "+ANGLES[angle],room,angle,reference_asset_id:ref.id,shot_updated_at:s.updated_at,prompt,model:"gpt-image-2.6-flare",result_asset_id:crypto.randomUUID()}}).select().single());
 }
 async function astraDirection(aid:number,x:any){
  if(x.confirm!=="DIRECT")throw new ApiError(400,"Confirm the OpenAI API request.");
@@ -31,24 +74,27 @@ async function astraDirection(aid:number,x:any){
  return direction(aid,result);
 }
 async function directory(){
- const [records,workspaces,assets,shots,used,fal,eleven,openai]=await Promise.all([
+ const [records,workspaces,assets,shots,used,fal,eleven,openai,takes]=await Promise.all([
   db.from("studio_records").select("*").order("id"),db.from("artist_workspaces").select("*").order("artist_id"),
-  db.from("artist_assets").select("*").eq("media_role","Reference"),db.from("movement_shots").select("artist_id,shot_no,state"),bytesUsed(),secret("FAL_KEY"),secret("ELEVENLABS_API_KEY"),secret("OPENAI_API_KEY")]);
+  db.from("artist_assets").select("*").eq("media_role","Reference"),db.from("movement_shots").select("artist_id,shot_no,state"),bytesUsed(),secret("FAL_KEY"),secret("ELEVENLABS_API_KEY"),secret("OPENAI_API_KEY"),db.from("movement_takes").select("artist_id,shot_no").eq("status","Approved")]);
  const [views,falStatus]=await Promise.all([assetViews(checked(assets)),falConnection(fal)]);
- return {records:checked(records),workspaces:checked(workspaces),assets:views,shots:checked(shots),
+ const approved=new Set(checked(takes).map(t=>t.artist_id+":"+t.shot_no));
+ return {records:checked(records),workspaces:checked(workspaces),assets:views,shots:checked(shots).map(s=>({...s,has_approved:approved.has(s.artist_id+":"+s.shot_no)})),
   bytes:used,limit,hosted:true,fal:falStatus==="Connected",falStatus,falSaved:!!fal,eleven:!!eleven,openai:!!openai,connected:[]};
 }
 async function detail(aid:number){
- const [ws,a,records,assets,shots,jobs,links]=await Promise.all([workspace(aid),artist(aid),
+ const [ws,a,records,assets,shots,jobs,links,sceneProfiles,sceneFrames,takes]=await Promise.all([workspace(aid),artist(aid),
   db.from("studio_records").select("*").eq("artist_id",aid).order("id",{ascending:false}),
   db.from("artist_assets").select("*").eq("artist_id",aid).order("created_at",{ascending:false}),
   db.from("movement_shots").select("*").eq("artist_id",aid).order("shot_no"),
   db.from("artist_jobs").select("*").eq("artist_id",aid).order("id",{ascending:false}).limit(80),
-  db.from("release_assets").select("*").eq("artist_id",aid)]);
+  db.from("release_assets").select("*").eq("artist_id",aid),db.from("artist_scene_profiles").select("*").eq("artist_id",aid),
+  db.from("artist_scene_frames").select("*").eq("artist_id",aid).order("created_at",{ascending:false}),db.from("movement_takes").select("*").eq("artist_id",aid).order("created_at",{ascending:false})]);
  return {workspace:ws,artist:a,records:checked(records),assets:await assetViews(checked(assets)),
   shots:checked(shots).map(({provider_job,...s}:any)=>({...s,submitted:!!provider_job})),
+  scene_profiles:checked(sceneProfiles),scene_frames:checked(sceneFrames),take_versions:checked(takes),
   jobs:checked(jobs).map((j:any)=>({...j,details:{title:j.details?.title,platform:j.details?.platform,
-   provider_output:j.details?.provider_output,seconds:j.details?.seconds,release_id:j.details?.release_id,model:j.details?.model}})),release_assets:checked(links)};
+   provider_output:j.details?.provider_output,seconds:j.details?.seconds,actual_duration_seconds:j.details?.actual_duration_seconds,release_id:j.details?.release_id,model:j.details?.model}})),release_assets:checked(links)};
 }
 async function saveRecord(x:any){
  const {kind,artist_id:aid,id,rev}=x;
@@ -121,7 +167,8 @@ async function savePlan(aid:number,x:any){
  if(selected.length!==ids.length)throw new ApiError(400,"All selected movements must belong to this artist.");
  if(x.audio_id)byMime(await asset(aid,x.audio_id),"audio/");
  const renderer=x.renderer||"fal";if(!["fal","manual"].includes(renderer))throw new ApiError(400,"Choose a supported editing workflow.");
- const data={Artist:String(aid),Title:String(x.title).trim().slice(0,120),Format:seconds===3600?"Listening set":"Promo",Seconds:String(seconds),Orientation:seconds===16?"Vertical":"Landscape",BPM:String(selected.find(s=>s.shot_no===ids[0])?.direction?.bpm||120),Status:"Draft",PlanShots:JSON.stringify(ids),PlanAudio:String(x.audio_id||''),PlanRenderer:renderer,PlanQueued:"false"};
+ const first=ids.length?checked(await db.from("movement_takes").select("direction").eq("artist_id",aid).eq("shot_no",ids[0]).eq("status","Approved").maybeSingle()):null;
+ const data={Artist:String(aid),Title:String(x.title).trim().slice(0,120),Format:seconds===3600?"Listening set":"Promo",Seconds:String(seconds),Orientation:seconds===16?"Vertical":"Landscape",BPM:String(first?.direction?.bpm||selected.find(s=>s.shot_no===ids[0])?.direction?.bpm||120),Status:"Draft",PlanShots:JSON.stringify(ids),PlanAudio:String(x.audio_id||''),PlanRenderer:renderer,PlanQueued:"false"};
  if(!x.id)return checked(await db.from("studio_records").insert({kind:"Releases",data}).select().single());
  const release=await releaseRecord(aid,int(x.id));
  if(release.data.Status!=="Draft")throw new ApiError(409,"Choose a new plan to edit a finished release.");
@@ -169,15 +216,19 @@ async function finishUpload(aid:number,x:any){
 }
 async function shotAction(aid:number,i:number,action:string,x:any){
  const s=await shot(aid,i),editable=["Draft","Ready"].includes(s.state);
- if(action==="direction"&&editable)return shotChange(aid,i,"Draft",{...await direction(aid,x),issue:null});
- if(action==="frame"&&editable){const a=byMime(await asset(aid,x.asset_id),"image/");return shotChange(aid,i,"Draft",{frame_asset_id:a.id,issue:null});}
+ if(action==="direction"&&editable){
+  const d=await direction(aid,x),frame=await sceneFrame(aid,d.direction.room,d.direction.angle,x.scene_frame_id,s.frame_asset_id);
+  return shotChange(aid,i,"Draft",{...d,frame_asset_id:frame,issue:null});
+ }
+ if(action==="frame"&&editable){const a=byMime(await asset(aid,x.asset_id),"image/");await registerSceneFrame(aid,s.direction,a.id);return shotChange(aid,i,"Draft",{frame_asset_id:a.id,issue:null});}
  if(action==="ready"&&s.state==="Draft"&&s.frame_asset_id){
   if((await asset(aid,s.frame_asset_id)).backup_state!=="BackedUp")throw new ApiError(409,"Back up the opening image first.");
+  await sceneFrame(aid,sceneRoom(s.direction),int(s.direction.angle??0,0,2),s.frame_asset_id);
+  checked(await db.from("artist_scene_frames").update({approved:true}).eq("artist_id",aid).eq("room",sceneRoom(s.direction)).eq("asset_id",s.frame_asset_id));
   return shotChange(aid,i,"Ready",{issue:null});
  }
  if(action==="approve"&&s.state==="Review"&&s.video_asset_id){
-  if((await asset(aid,s.video_asset_id)).backup_state!=="BackedUp")throw new ApiError(409,"A verified backup is required.");
-  return shotChange(aid,i,"Approved",{issue:null});
+  return checked(await db.rpc("choose_movement_take",{p_artist:aid,p_shot:i,p_asset:s.video_asset_id}));
  }
  if(action==="revise"&&["Review","Approved"].includes(s.state))return shotChange(aid,i,"Draft",{video_asset_id:null,provider_job:null,issue:null});
  const jobs=checked(await db.from("artist_jobs").select("*").eq("artist_id",aid).eq("shot_no",i).eq("action","Movement").order("id",{ascending:false}).limit(1)),j=jobs[0];
@@ -189,17 +240,60 @@ async function shotAction(aid:number,i:number,action:string,x:any){
  if(action==="clear"&&s.state==="Check provider"&&x.confirm==="CHECKED"&&j){await jobChange(j.id,"Retired",{result_message:"Owner reviewed prior request"});return shotChange(aid,i,"Draft",{provider_job:null,issue:null});}
  throw new ApiError(409,"This action is unavailable for the current shot state.");
 }
+async function takeAction(aid:number,i:number,id:string,action:string,x:any){
+ const p={p_artist:aid,p_shot:i,p_asset:id};
+ if(action==="choose"&&x.confirm==="APPROVE")return checked(await db.rpc("choose_movement_take",p));
+ if(action==="reject"&&x.confirm==="REJECT")return checked(await db.rpc("reject_movement_take",p));
+ if(action!=="delete"||x.confirm!=="DELETE_TAKE")throw new ApiError(400,"Confirm the requested take action.");
+ const a=await asset(aid,id);if(a.media_role!=="Movement clip")throw new ApiError(400,"Choose a movement take.");
+ checked(await db.rpc("claim_movement_take_delete",p));
+ await removeStorageParts(a);checked(await db.rpc("finish_movement_take_delete",p));return {ok:true};
+}
+async function removeStorageParts(a:any){
+ for(const part of a.storage_parts){
+  if(!["studio-assets","studio-backups"].includes(part.bucket))throw new ApiError(409,"Unexpected storage bucket.");
+  const storage=db.storage.from(part.bucket),removed=await storage.remove([part.key]);
+  if(removed.error||!removed.data?.length){const exists=await storage.exists(part.key);if(exists.error||exists.data)throw new ApiError(409,"Media removal is incomplete. Retry deletion from the media library.");}
+ }
+}
+async function deleteVideoAsset(aid:number,id:string){
+ const p={p_artist:aid,p_asset:id},a=await asset(aid,id);checked(await db.rpc("claim_video_asset_delete",p));
+ await removeStorageParts(a);checked(await db.rpc("finish_video_asset_delete",p));
+}
+async function deleteProviderOutputs(j:any){
+ const d={...j.details},ids=[...new Set([d.provider?.request_id,d.composition_provider?.request_id,d.reel_provider?.request_id].filter(id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)))];
+ const key=await secret("FAL_KEY");let confirmed=ids.length>0&&!!key;
+ for(const id of ids){
+  if(!key)break;
+  try{const r=await fetch("https://api.fal.ai/v1/models/requests/"+encodeURIComponent(String(id))+"/payloads",{method:"DELETE",headers:{Authorization:"Key "+key,"Idempotency-Key":String(id)},signal:AbortSignal.timeout(8000)});const result=await r.json().catch(()=>({}));if(!r.ok||!Array.isArray(result.cdn_delete_results)||result.cdn_delete_results.some((v:any)=>v.exception))confirmed=false;}catch{confirmed=false;}
+ }
+ for(const k of ["provider","provider_output","composition_provider","composition_output","reel_provider","reel_output"])delete d[k];
+ d.removed_provider_requests=ids;d.provider_cleanup=confirmed?"Deleted":"Unconfirmed";
+ await jobChange(j.id,"Retired",{details:d,result_message:confirmed?"Owner deleted this export and its provider output.":"Owner removed this export. Provider copy requires account-side deletion."});return confirmed;
+}
+async function deleteReleaseVideo(aid:number,id:number,x:any){
+ if(x.confirm!=="DELETE_VIDEO")throw new ApiError(400,"Confirm removal of this release video.");
+ const videos=checked(await db.rpc("detach_release_video",{p_artist:aid,p_release:id,p_rev:int(x.rev)}));
+ const outputs=checked(await db.from("artist_jobs").select("*").eq("artist_id",aid).eq("action","Export").eq("details->>release_id",String(id)).in("state",["Done","Failed"]));
+ let providerPending=false,shared=0;
+ for(const j of outputs.filter(j=>j.details?.provider_output)){if(!await deleteProviderOutputs(j))providerPending=true;}
+ for(const video of videos){try{await deleteVideoAsset(aid,video);}catch(e){if(e instanceof ApiError&&e.message.includes("still used")){shared++;continue;}throw e;}}
+ return {message:"Video removed; saved selections retained."+(shared?" Shared media remains in use.":"")+(providerPending?" fal did not confirm provider deletion; remove that copy in fal history.":"")};
+}
 async function exportsJob(aid:number,x:any){
  const release=await releaseRecord(aid,int(x.plan_id));if(release.data.Status!=="Draft"||release.rev!==Number(x.rev))throw new ApiError(409,"Save your current selections before rendering.");
  if(release.data.PlanRenderer==="manual")throw new ApiError(409,"Download the saved edit plan and use your external editing workflow.");
  const ids=JSON.parse(release.data.PlanShots||"[]"),seconds=int(release.data.Seconds,16,3600);
- if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<2||ids.length>Math.floor(seconds/(seconds===3600?8:4))||![16,120,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*0.02))
+ if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<2||ids.length>Math.floor(seconds/(seconds===3600?8:4))||![16,120,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*(seconds===3600?.02:.04)))
   throw new ApiError(400,"Select approved footage and confirm the fal composition estimate.");
  await requireFal(await secret("FAL_KEY"));
  if(!release.data.PlanAudio)throw new ApiError(400,"Choose and save a soundtrack before rendering.");
  const a=byMime(await asset(aid,release.data.PlanAudio),"audio/");await mediaUrl(a);
+ const audioSeconds=Number(x.audio_seconds)||(a.source_path==="renders/after-hours.mp3"?3600:0);
+ if(seconds===3600&&Math.abs(audioSeconds-3600)>.5)throw new ApiError(400,"Choose a soundtrack that is exactly one hour long.");
+ if(seconds!==3600&&audioSeconds<seconds-.1)throw new ApiError(400,"Choose a soundtrack at least as long as this release.");
  const shots=[];
- for(const i of ids){const s=await shot(aid,int(i));if(s.state!=="Approved"||!s.video_asset_id)throw new ApiError(409,"Select approved takes.");const clip=await asset(aid,s.video_asset_id);await mediaUrl(clip);shots.push({shot:i,video_asset_id:clip.id});}
+ for(const i of ids){const t=checked(await db.from("movement_takes").select("asset_id").eq("artist_id",aid).eq("shot_no",int(i)).eq("status","Approved").maybeSingle());if(!t)throw new ApiError(409,"Select approved takes.");const clip=await asset(aid,t.asset_id);await mediaUrl(clip);shots.push({shot:i,video_asset_id:clip.id});}
  const d={shots,audio_id:a.id,seconds,title:release.data.Title,cents:x.cents,postprocess:seconds===16?"vertical":seconds===120?"promo":null,delivery:seconds===3600?"YouTube":null};
  return {id:checked(await db.rpc("queue_saved_release",{p_artist:aid,p_release:release.id,p_rev:release.rev,p_details:d}))};
 }
@@ -234,16 +328,24 @@ Deno.serve(async req=>{
    const a=await asset(aid,p[2]);if(a.backup_state!=="BackedUp")throw new ApiError(409,"This original is only on its production computer. Upload the local original when available.");
    return json((await assetViews([a]))[0]);
   }
+  if(p[1]==="assets"&&p[3]==="delete-video"){
+   if(x.confirm!=="DELETE_VIDEO")throw new ApiError(400,"Confirm permanent video removal.");await deleteVideoAsset(aid,p[2]);return json({ok:true});
+  }
   if(p[1]==="shots"&&p.length===2){
    await workspace(aid);const d=await direction(aid,x);
-   if(x.frame_asset_id)byMime(await asset(aid,x.frame_asset_id),"image/");
+   const frame=await sceneFrame(aid,d.direction.room,d.direction.angle,x.frame_asset_id||undefined);
    const last=checked(await db.from("movement_shots").select("shot_no").eq("artist_id",aid).order("shot_no",{ascending:false}).limit(1)),i=(last[0]?.shot_no||0)+1;
-   return json(checked(await db.from("movement_shots").insert({artist_id:aid,shot_no:i,...d,state:"Draft",frame_asset_id:x.frame_asset_id||null}).select().single()));
+   return json(checked(await db.from("movement_shots").insert({artist_id:aid,shot_no:i,...d,state:"Draft",frame_asset_id:frame}).select().single()));
   }
   if(p[1]==="shots"&&p.length===4)return json(await shotAction(aid,int(p[2]),p[3],x));
+  if(p[1]==="shots"&&p[3]==="takes"&&p.length===6)return json(await takeAction(aid,int(p[2]),p[4],p[5],x));
+  if(p[1]==="scene-profile")return json(await saveSceneProfile(aid,x));
+  if(p[1]==="scene-frame")return json(await queueSceneFrame(aid,int(p[2]),x));
   if(p[1]==="generate"){
    const model=x.model||"h3-max",rate=model==="h3-max"?128:model==="veo-3.1-fast"?80:0;
    if(!rate||x.confirm!=="GENERATE"||!Array.isArray(x.ids)||!x.ids.length||x.cents!==x.ids.length*rate)throw new ApiError(400,"Confirm the selected paid render estimate.");
+   const pending=checked(await db.from("artist_jobs").select("id").eq("artist_id",aid).eq("action","Scene frame").in("shot_no",x.ids).in("state",["Queued","Submitting","Rendering","Downloading","Storage required"]).limit(1));if(pending.length)throw new ApiError(409,"Wait for the selected scene frame to finish and approve it before rendering.");
+   for(const id of x.ids){const s=await shot(aid,int(id));const rows=checked(await db.from("artist_scene_frames").select("asset_id").eq("artist_id",aid).eq("room",sceneRoom(s.direction)).eq("asset_id",s.frame_asset_id).eq("approved",true));if(!rows.length)throw new ApiError(409,"Approve an opening frame that matches each selected scene before rendering.");}
    await requireFal(await secret("FAL_KEY"));
    return json({queued:checked(await db.rpc("queue_workspace_renders",{p_artist:aid,p_shots:x.ids,p_cents:x.cents,p_model:model}))});
   }
@@ -252,6 +354,7 @@ Deno.serve(async req=>{
   if(p[1]==="export")return json(await exportsJob(aid,x));
   if(p[1]==="releases"&&p[3]==="website")return json(await websitePublication(aid,int(p[2]),x));
   if(p[1]==="releases"&&p[3]==="youtube")return json(await saveYouTube(aid,int(p[2]),x));
+  if(p[1]==="releases"&&p[3]==="delete-video")return json(await deleteReleaseVideo(aid,int(p[2]),x));
   if(p[1]==="releases"&&p[3]==="copy")return json(await launchCopy(aid,int(p[2]),p[4],x));
   if(p[1]==="produce"){
    await workspace(aid);if(!["Music","Voice"].includes(x.action)||x.confirm!=="GENERATE"||!await secret("ELEVENLABS_API_KEY")||typeof x.prompt!=="string"||!x.prompt.length||x.prompt.length>2000)throw new ApiError(400,"Confirm the provider request.");
