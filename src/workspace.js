@@ -147,6 +147,9 @@ export function mountWorkspace(transport={}){
    const preview=$('preview');preview.querySelector('img')?.remove();preview.querySelector('.placeholder')?.remove()
    const element=document.createElement(id?'img':'div');if(id){element.src=imgUrl(id);element.alt='Opening frame'}else{element.className='placeholder';element.textContent='Choose or generate a matching scene frame'}
    element.hidden=view!=='frame';preview.prepend(element);if(view==='frame')$('previewLabel').textContent='Scene frame · unsaved direction'
+   const controls=document.querySelector('.preview-controls');let download=controls?.querySelector('button[data-action^="download:"]')
+   if(transport.download&&id&&!download){download=document.createElement('button');download.type='button';download.className='small';download.textContent='Save image';controls?.append(download)}
+   if(download){download.hidden=!id;download.dataset.action='download:'+id}
  }
  function takePanel(s){
    if(!directory.hosted)return ''
@@ -202,8 +205,10 @@ export function mountWorkspace(transport={}){
  }
  function assetRows(rows){
    return rows.length?'<div class="panel asset-list">'+rows.map(a=>{
-     const linked=detail.release_assets.some(l=>l.asset_id===a.id),remove=directory.hosted&&a.mime==='video/mp4'&&['Set','Promo','Source'].includes(a.media_role)&&!linked
-     return '<div class="list-row"><div><strong>'+e(a.filename)+'</strong><p>'+e(a.media_role)+' · '+size(a.bytes)+(linked?' · linked release':'')+'</p></div><div class="actions">'+status(a.backup_state)+(a.deletion_pending?'':button('Open','play:'+a.id,'small')+(transport.download?button('Download','download:'+a.id,'small'):aHref('↓',imgUrl(a.id)+'?download=1','button small'))+(a.backup_state!=='BackedUp'?button('Retry','retry:'+a.id,'small'):''))+(remove?button(a.deletion_pending?'Retry deletion':'Delete video','delete-video-asset:'+a.id,'small'):'')+'</div></div>'
+     const links=detail.release_assets.filter(l=>l.asset_id===a.id),linked=links.length>0,removable=directory.hosted&&a.mime==='video/mp4'&&['Set','Promo','Source'].includes(a.media_role)
+     const release=links.length===1&&links[0].purpose==='video'?records('Releases').find(r=>r.id===links[0].release_id):null
+     const remove=removable&&(!linked||release&&!planActive(release.id))?button(a.deletion_pending?'Retry deletion':'Delete video',release?'delete-release-video:'+release.id:'delete-video-asset:'+a.id,'small'):''
+     return '<div class="list-row"><div><strong>'+e(a.filename)+'</strong><p>'+e(a.media_role)+' · '+size(a.bytes)+(linked?' · linked release':'')+'</p></div><div class="actions">'+status(a.backup_state)+(a.deletion_pending?'':button('Open','play:'+a.id,'small')+(transport.download?button('Download','download:'+a.id,'small'):aHref('↓',imgUrl(a.id)+'?download=1','button small'))+(a.backup_state!=='BackedUp'?button('Retry','retry:'+a.id,'small'):''))+remove+'</div></div>'
    }).join('')+'</div>':empty('Add media to this artist.')
  }
  function productionCard(s,locked){
@@ -301,7 +306,7 @@ export function mountWorkspace(transport={}){
    view=which;stopStage()
    if(pic)pic.hidden=which!=='frame';if(placeholder)placeholder.hidden=which!=='frame'
    canvas.hidden=which!=='3d';if(vid){vid.hidden=which!=='video';if(which!=='video')vid.pause()}
-   $('previewLabel').textContent=which==='3d'?'3D choreography rehearsal':which==='video'?'Rendered take':'Opening frame'
+   $('previewLabel').textContent=which==='3d'?'3D choreography rehearsal':which==='video'?'Rendered take':dirty&&directory.hosted?'Scene frame · unsaved direction':'Opening frame'
    if(which==='video')vid.play().catch(()=>{})
    if(which==='3d'){
      try{stage=createStage(canvas);const start=performance.now();function loop(t){
