@@ -105,6 +105,18 @@ export async function fal(url:string,key:string,body?:any){
  const u=new URL(url);
  if(u.protocol!=="https:"||u.hostname!=="queue.fal.run")throw new ApiError(400,"Unexpected fal queue endpoint.");
  const r=await fetch(u,{method:body?"POST":"GET",headers:{Authorization:"Key "+key,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(35000)});
- if(!r.ok)throw new ApiError(r.status,"fal returned HTTP "+r.status+". Review the provider account.");
+ if(!r.ok){
+  let message="fal returned HTTP "+r.status+". Review the provider account.";
+  if(r.status===401)message="fal rejected the API key. Update the connection in Settings.";
+  if(r.status===402||r.status===403){
+   const error=await r.json().catch(()=>null);
+   const detail=[error?.detail,error?.type,error?.error_type,error?.error?.message].filter(x=>typeof x==="string").join(" ");
+   if(r.status===402||/credit|balance|billing|payment|insufficient fund|spend limit/i.test(detail))message="fal refused the request because of account credits or billing. Check the fal billing dashboard.";
+   else if(/permission|scope|access denied|not permitted|not authorized|forbidden|allowed models/i.test(detail))message="fal refused access to this model. Check that the key has the API preset and permits H3 Max.";
+   else if(/locked|disabled|suspended/i.test(detail))message="fal reports the account is locked or disabled. Check the fal dashboard.";
+   else message="fal refused the request (HTTP 403). Check account credits and API key permissions.";
+  }
+  throw new ApiError(r.status,message);
+ }
  return await r.json();
 }
