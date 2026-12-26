@@ -190,14 +190,17 @@ export function mountWorkspace(transport={}){
      const d=r.data,links=detail.release_assets.filter(l=>l.release_id===r.id),a=artistAsset(links.find(l=>l.purpose==='video')?.asset_id),art=links.find(l=>l.purpose==='artwork')?.asset_id||portrait(detail.artist,detail.assets)?.id
      const duration=Number(d.Seconds),vertical=d.Orientation==='Vertical'
      const publicFormat=d.Format==='Promo'?((duration===16&&vertical)||(duration===120&&!vertical)):duration===3600&&!vertical
-     const youtube=/^[A-Za-z0-9_-]{11}$/.test(d.YouTubeId||''),published=d.WebsitePublished==='true',canPublish=publicFormat&&d.Status==='Approved'&&(youtube||(a?.backup_state==='BackedUp'&&!a.archived))
+     const youtube=/^[A-Za-z0-9_-]{11}$/.test(d.YouTubeId||''),published=d.WebsitePublished==='true'
+     const readyToPublish=publicFormat&&(youtube||(a?.backup_state==='BackedUp'&&!a.archived))
+     const canPublish=readyToPublish&&d.Status==='Approved'&&d.Evidence?.trim()
+     const publishHint=directory.hosted&&!published&&readyToPublish&&!canPublish?'<p>In Edit, approve the release and document its rights. Then select Publish to website.</p>':''
      const publication=directory.hosted?(published?button('Unpublish','website-unpublish:'+r.id,'small'):canPublish?button('Publish to website','website-publish:'+r.id,'small primary'):''):''
      const master=planJobs(r.id).find(j=>j.state==='Done'&&j.details.provider_output&&Number(d.Seconds)===3600)
      const canRemove=directory.hosted&&!planActive(r.id)&&(a||youtube||master||planJobs(r.id).some(j=>j.details.provider_output))
      const workflow=directory.hosted?((d.Status==='Draft'&&d.PlanShots!==undefined?button('Open plan','open-plan:'+r.id,'small'):'')+button(youtube?'Edit YouTube link':'YouTube link','youtube:'+r.id,'small')+(youtube?'<a class="button small" href="https://www.youtube.com/watch?v='+e(d.YouTubeId)+'" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>':'')+button('Launch copy','launch-copy:'+r.id,'small')+(canRemove?button('Delete video','delete-release-video:'+r.id,'small'):'')):''
      const download=a&&transport.download&&a.backup_state==='BackedUp'?button('Download','download:'+a.id,'small'):''
      const masterLink=master?'<a class="button small primary" href="'+e(master.details.provider_output)+'" target="_blank" rel="noopener noreferrer">Download premiere master ↗</a>':''
-     return '<article class="release-card"><div class="thumb">'+(art?image(art):'Session')+'</div><div class="content">'+status(d.Status||'Review')+(published?status('On website'):'')+(youtube?status('YouTube linked'):'')+'<h3>'+e(d.Title)+'</h3><p>'+e(d.Format)+' · '+String(Math.floor(Number(d.Seconds||0)/60)).padStart(2,'0')+':'+String(Number(d.Seconds||0)%60).padStart(2,'0')+'</p><div class="actions">'+(a?button('Play','play:'+a.id,'small'):'')+download+masterLink+button('Edit','record:Releases:'+r.id,'small')+workflow+publication+'</div>'+(a?'<p style="margin-top:8px">Backup '+status(a.backup_state)+'</p>':master?'<p>Download while the provider link is valid, then upload to YouTube.</p>':'')+'</div></article>'
+     return '<article class="release-card"><div class="thumb">'+(art?image(art):'Session')+'</div><div class="content">'+status(d.Status||'Review')+(published?status('On website'):'')+(youtube?status('YouTube linked'):'')+'<h3>'+e(d.Title)+'</h3><p>'+e(d.Format)+' · '+String(Math.floor(Number(d.Seconds||0)/60)).padStart(2,'0')+':'+String(Number(d.Seconds||0)%60).padStart(2,'0')+'</p><div class="actions">'+(a?button('Play','play:'+a.id,'small'):'')+download+masterLink+button('Edit','record:Releases:'+r.id,'small')+workflow+publication+'</div>'+publishHint+(a?'<p style="margin-top:8px">Backup '+status(a.backup_state)+'</p>':master?'<p>Download while the provider link is valid, then upload to YouTube.</p>':'')+'</div></article>'
    }).join('')+'</div>':empty('No releases yet. Assemble a set or create a release from your media.')
  }
  function jobsList(rows){
@@ -220,11 +223,13 @@ export function mountWorkspace(transport={}){
    const audios=detail.assets.filter(a=>a.mime.startsWith('audio/')&&a.media_role==='Music')
    const media=detail.assets.filter(a=>['Reference','Music','Voice','Set','Promo','Movement clip','Source'].includes(a.media_role))
    const plans=records('Releases').filter(r=>r.data.Status==='Draft'&&r.data.PlanShots!==undefined)
-   const formValues=plan?.data||{},defaultAudio=audios.find(a=>a.filename==='after-hours.mp3')?.id||audios[0]?.id||''
+   const lastTrain=audios.find(a=>a.filename==='Last-Train-60min.mp3')
+   const formValues=plan?.data||{},defaultAudio=lastTrain?.id||audios.find(a=>a.filename==='after-hours.mp3')?.id||audios[0]?.id||''
+   const audioOptions=audios.map(a=>[a.id,a===lastTrain?'Last Train · 1-hour session mix':a.filename])
    const planPicker=directory.hosted?group('Saved production plan',select('plan_id',[['','New plan'],...plans.map(r=>[r.id,r.data.Title+' · '+r.data.Seconds+'s'])],currentPlanId||'')):''
    return '<div class="section-title"><div><h2>Create a release</h2><p>Choose and save separate movements for each preview, promo or official premiere.</p></div><div class="actions">'+button('Upload media','upload-general')+button('Generate music','gen-music','primary',directory.eleven?'':'disabled')+'</div></div>'+
        '<div class="two"><div class="panel"><h3>Movement selections</h3><div class="actions" style="margin:12px 0">'+button('Select all approved','select-approved','small',locked?'disabled':'')+(directory.hosted?group('Scene',select('production_scene',sceneOptions,productionScene)):'')+'<small id="editCount">'+editSelection.size+' selected in edit order</small></div>'+(choices.length?'<div class="shot-grid">'+choices.map(s=>productionCard(s,locked)).join('')+'</div>':empty('Add movement shots to this artist in Movement Studio.'))+'</div>'+
-       '<form id="setForm" class="panel"><h3>Production plan</h3>'+planPicker+field('Release title','title',formValues.Title||detail.artist.data.Show||'New session','text',true)+group('Soundtrack',select('audio_id',[['','Choose music'],...audios.map(a=>[a.id,a.filename])],plan?formValues.PlanAudio:defaultAudio))+group('Video format',select('seconds',[[16,'Preview · 16 seconds · vertical 9:16'],[120,'Promo · 2 minutes · landscape'],[3600,'Official premiere · 1 hour · landscape']],formValues.Seconds||16))+(directory.hosted?group('Assembly workflow',select('renderer',[['fal','Hosted fal renderer'],['manual','Manual / download edit plan']],formValues.PlanRenderer||'fal')):'')+'<p class="storage-notice">Save your selections while you prepare movements. Render once the selected takes are approved and the music is ready. Premiere masters are downloaded and uploaded to YouTube.</p><div class="actions">'+(directory.hosted?button('Save selections','save-plan','primary',locked?'disabled':'')+button('Test 16s edit · free','test-edit','small')+(plan?button('Download edit plan','download-plan','small'):''):'')+'<button type="submit" class="'+(directory.hosted?'':'primary')+'">Render selected clips</button></div>'+(locked?'<p class="message">This plan is rendering. Follow its job below.</p>':'')+'</form></div>'+
+       '<form id="setForm" class="panel"><h3>Production plan</h3>'+planPicker+field('Release title','title',formValues.Title||(lastTrain?'Last Train':detail.artist.data.Show)||'New session','text',true)+group('Soundtrack',select('audio_id',[['','Choose music'],...audioOptions],plan?formValues.PlanAudio:defaultAudio))+group('Video format',select('seconds',[[16,'Preview · 16 seconds · vertical 9:16'],[120,'Promo · 2 minutes · landscape'],[3600,'Official premiere · 1 hour · landscape']],formValues.Seconds||16))+(directory.hosted?group('Assembly workflow',select('renderer',[['fal','Hosted fal renderer'],['ffmpeg','Astra / FFmpeg · this browser'],['manual','Manual / download edit plan']],formValues.PlanRenderer||'fal')):'')+'<p class="storage-notice" id="assemblyHelp">Save your selections while you prepare movements. Render once the selected takes are approved and the music is ready. Premiere masters are downloaded and uploaded to YouTube.</p><div class="actions">'+(directory.hosted?button('Save selections','save-plan','primary',locked?'disabled':'')+button('Test 16s edit · free','test-edit','small')+(plan?button('Download edit plan','download-plan','small'):''):'')+'<button type="submit" class="'+(directory.hosted?'':'primary')+'">Render selected clips</button></div>'+(locked?'<p class="message">This plan is rendering. Follow its job below.</p>':'')+'</form></div>'+
        '<div class="section-title"><div><h2>Releases & promos</h2><p>Review and approve media before distribution.</p></div>'+button('+ Release','record:Releases:0')+'</div>'+releaseCards(records('Releases'))+
        '<div class="section-title"><h2>Production jobs</h2></div>'+jobsList(detail.jobs.filter(j=>!['Movement','Scene frame','Broadcast'].includes(j.action)))+
        '<div class="section-title"><h2>Artist media</h2><div class="actions">'+button('Generate voice','gen-voice','small',directory.eleven?'':'disabled')+button('Upload media','upload-general','small')+'</div></div>'+assetRows(media)
@@ -281,6 +286,7 @@ export function mountWorkspace(transport={}){
      if(route.tab==='production')$('setForm')?.addEventListener('submit',async event=>{
        event.preventDefault();const d=Object.fromEntries(new FormData(event.currentTarget));const secs=Number(d.seconds),cents=Math.ceil(secs*(secs===3600?.02:.04))
        const plan=currentPlan();if(directory.hosted&&(!plan||dirty||planActive(plan.id))){notify('Save your movement selections before rendering.',true);return}
+       if(directory.hosted&&plan.data.PlanRenderer==='ffmpeg')return browserRender(plan)
        if(directory.hosted){try{d.audio_seconds=await soundtrackDuration(imgUrl(d.audio_id));if(secs===3600&&Math.abs(d.audio_seconds-3600)>.5)throw Error('Choose an exactly one-hour soundtrack for this premiere.');if(d.audio_seconds<secs-.1)throw Error('Choose music at least as long as the release.');if(dirty||currentPlan()?.id!==plan.id)throw Error('Your production plan changed. Save and try again.')}catch(err){return notify(err.message,true)}}
        const charge=directory.hosted?' Estimated fal assembly cost $'+(cents/100).toFixed(2)+(secs!==3600?' plus resizing at $0.001 per compute second.':'. A normalized moving reel will repeat to the one-hour soundtrack; provider encoding charges may vary.'):''
        if(!confirm('Render '+(secs===3600?'a one-hour premiere master':secs===120?'a two-minute promo':'a 16-second vertical preview')+' from '+editSelection.size+' approved clips in this order?'+charge))return
@@ -364,6 +370,51 @@ export function mountWorkspace(transport={}){
    const shots=ids.map(i=>{const s=detail.shots.find(x=>x.shot_no===i),take=productionTake(s),clip=artistAsset(take.asset_id);return {shot:i,label:take.direction?.label,scene:productionDirection(s).location,prompt:take.prompt,video:clip?.filename||null,asset_id:clip?.id||null}})
    const manifest={artist:name(detail.artist),title:plan.data.Title,seconds,orientation:plan.data.Orientation,bpm:plan.data.BPM,audio:audio?.filename||null,shots,camera_cut_seconds:cut,output:'MP4 with soundtrack; use the selected order and repeat until the target duration.'}
    const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download=(plan.data.Title||'night-dial').replace(/[^\w.-]+/g,'-')+'-edit-plan.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+ }
+ function browserRender(plan){
+   const aid=artistId(),seconds=Number(plan.data.Seconds),audio=plan.data.PlanAudio
+   const ids=JSON.parse(plan.data.PlanShots||'[]')
+   if(ids.length<2||!ids.every(approvedShot)||artistAsset(audio)?.backup_state!=='BackedUp')return notify('Choose approved movements and an online soundtrack.',true)
+   const clips=ids.map(id=>approvedTake(detail.shots.find(s=>s.shot_no===id)).asset_id)
+   const filename=(plan.data.Title.replace(/[^\w.-]+/g,'-')||'night-dial')+'-'+seconds+'s.mp4'
+   const abort=new AbortController(),message=$('modalMessage'),submit=$('modalSubmit')
+   let renderer,rendered=false
+   async function loadMedia(id){
+     const {urls,bytes}=await api('/'+aid+'/assets/'+id+'/parts')
+     if(bytes>150_000_000)throw Error('This source exceeds the browser render limit of 150 MB. Choose a smaller file.')
+     const file=new Uint8Array(bytes);let offset=0
+     for(const url of urls){
+       const response=await fetch(url,{signal:abort.signal})
+       if(!response.ok)throw Error('A backed-up source could not be opened. Try again.')
+       const part=new Uint8Array(await response.arrayBuffer())
+       file.set(part,offset);offset+=part.length
+     }
+     if(offset!==bytes)throw Error('A backed-up source was incomplete.')
+     return file
+   }
+   modalForm('Render '+plan.data.Title,'<p>FFmpeg assembles your approved movements in the saved order and adds your soundtrack. Keep this tab open until you save the MP4. This render uses no fal or OpenAI credits.</p><p>Upload the saved MP4 to YouTube, then add its link to this release.</p>','Start rendering',async()=>{})
+   modal.addEventListener('close',()=>{abort.abort();renderer?.close()},{once:true})
+   $('modalForm').onsubmit=async event=>{
+     event.preventDefault();submit.disabled=true
+     try{
+       if(rendered){
+         await renderer.save(filename)
+         if(!abort.signal.aborted)message.textContent='MP4 sent to your device. Add its YouTube link from Releases & promos after uploading.'
+         return
+       }
+       message.textContent='Loading FFmpeg…'
+       const {createRenderer}=await import('./browser-render.js')
+       if(abort.signal.aborted)return
+       renderer=createRenderer()
+       const bytes=await renderer.render({seconds,clips,loadAudio:()=>loadMedia(audio),loadClip:loadMedia,progress:text=>{if(!abort.signal.aborted)message.textContent=text}})
+       if(abort.signal.aborted)return
+       rendered=true;submit.textContent='Save MP4';message.textContent='Render checked and ready to save · '+size(bytes)
+     }catch(err){
+       if(abort.signal.aborted)return
+       if(!rendered){renderer?.close();renderer=null}
+       if(err.name!=='AbortError')message.textContent=err instanceof Error?err.message:String(err)
+     }finally{if(!abort.signal.aborted)submit.disabled=false}
+   }
  }
  function astraModal(){
    if(!directory.openai)return notify('Connect OpenAI in Settings to use Astra. You can enter choreography and run the 3D rehearsal for free.',true)
@@ -596,7 +647,12 @@ export function mountWorkspace(transport={}){
    const generate=document.querySelector('[data-action="generate-batch"]');if(generate)generate.disabled=!motionEnabled()||!readySelection.size||[...readySelection].some(sceneFramePending)
    const form=$('setForm'),seconds=Number(form?.elements.seconds.value||3600),max=Math.floor(seconds/(seconds===3600?8:4))
    if($('editCount')){const scenes=new Set([...editSelection].map(id=>detail.shots.find(s=>s.shot_no===id)).filter(Boolean).map(s=>productionDirection(s).room));$('editCount').textContent=editSelection.size+' selected in edit order'+(scenes.size?' · '+scenes.size+(scenes.size===1?' scene':' scenes'):'')+(editSelection.size>max?' · select up to '+max+' for this length':'')}
-   const plan=currentPlan(),locked=plan&&planActive(plan.id),submit=form?.querySelector('[type=submit]');if(submit)submit.disabled=editSelection.size<2||!form.elements.audio_id.value||editSelection.size>max||![...editSelection].every(approvedShot)||(directory.hosted&&(!plan||dirty||locked||!directory.fal||form.elements.renderer.value==='manual'))
+   const plan=currentPlan(),locked=plan&&planActive(plan.id),submit=form?.querySelector('[type=submit]'),renderer=form?.elements.renderer?.value
+   if(submit){
+     submit.disabled=editSelection.size<2||!form.elements.audio_id.value||editSelection.size>max||![...editSelection].every(approvedShot)||(directory.hosted&&(!plan||dirty||locked||renderer==='manual'||(renderer==='fal'&&!directory.fal)))
+     submit.textContent=renderer==='ffmpeg'?'Render in this browser':'Render selected clips'
+     $('assemblyHelp').textContent=renderer==='ffmpeg'?'Use Astra in Movement Studio to direct takes. FFmpeg assembles approved takes and music in this tab. Save your selections before rendering.':'Save your selections while you prepare movements. Render once the selected takes are approved and the music is ready. Premiere masters are downloaded and uploaded to YouTube.'
+   }
    const save=form?.querySelector('[data-action="save-plan"]');if(save)save.disabled=!!locked||editSelection.size>max
    const test=form?.querySelector('[data-action="test-edit"]');if(test)test.disabled=!plan||dirty||!editSelection.size||!imgUrl(form.elements.audio_id.value)||editSelection.size>max
  }

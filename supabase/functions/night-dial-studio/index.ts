@@ -166,7 +166,7 @@ async function savePlan(aid:number,x:any){
  const selected=ids.length?checked(await db.from("movement_shots").select("shot_no,direction").eq("artist_id",aid).in("shot_no",ids)):[];
  if(selected.length!==ids.length)throw new ApiError(400,"All selected movements must belong to this artist.");
  if(x.audio_id)byMime(await asset(aid,x.audio_id),"audio/");
- const renderer=x.renderer||"fal";if(!["fal","manual"].includes(renderer))throw new ApiError(400,"Choose a supported editing workflow.");
+ const renderer=x.renderer||"fal";if(!["fal","ffmpeg","manual"].includes(renderer))throw new ApiError(400,"Choose a supported editing workflow.");
  const first=ids.length?checked(await db.from("movement_takes").select("direction").eq("artist_id",aid).eq("shot_no",ids[0]).eq("status","Approved").maybeSingle()):null;
  const data={Artist:String(aid),Title:String(x.title).trim().slice(0,120),Format:seconds===3600?"Listening set":"Promo",Seconds:String(seconds),Orientation:seconds===16?"Vertical":"Landscape",BPM:String(first?.direction?.bpm||selected.find(s=>s.shot_no===ids[0])?.direction?.bpm||120),Status:"Draft",PlanShots:JSON.stringify(ids),PlanAudio:String(x.audio_id||''),PlanRenderer:renderer,PlanQueued:"false"};
  if(!x.id)return checked(await db.from("studio_records").insert({kind:"Releases",data}).select().single());
@@ -282,7 +282,7 @@ async function deleteReleaseVideo(aid:number,id:number,x:any){
 }
 async function exportsJob(aid:number,x:any){
  const release=await releaseRecord(aid,int(x.plan_id));if(release.data.Status!=="Draft"||release.rev!==Number(x.rev))throw new ApiError(409,"Save your current selections before rendering.");
- if(release.data.PlanRenderer==="manual")throw new ApiError(409,"Download the saved edit plan and use your external editing workflow.");
+ if(![undefined,"fal"].includes(release.data.PlanRenderer))throw new ApiError(409,"This plan uses a local editing workflow. Render it from Production.");
  const ids=JSON.parse(release.data.PlanShots||"[]"),seconds=int(release.data.Seconds,16,3600);
  if(!Array.isArray(ids)||new Set(ids).size!==ids.length||ids.length<2||ids.length>Math.floor(seconds/(seconds===3600?8:4))||![16,120,3600].includes(seconds)||x.confirm!=="RENDER"||x.cents!==Math.ceil(seconds*(seconds===3600?.02:.04)))
   throw new ApiError(400,"Select approved footage and confirm the fal composition estimate.");
