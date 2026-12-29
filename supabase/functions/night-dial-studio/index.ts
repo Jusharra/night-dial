@@ -1,5 +1,6 @@
 import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal,publicReleaseKind,youtubeId} from "../_shared/studio.ts";
 import {cleanCopy,generateCopy} from "../_shared/launch-copy.ts";
+import {chicagoOutfits,chicagoRoom} from "../_shared/wardrobe.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
 const ANGLES=["Front wide","Side portrait","Mixer detail"];
 const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold one headphone cup against the ear and nod","Slide the channel fader smoothly","Greet the room with a relaxed wave and return to the mixer","Tap a cue pad with one finger, then lift the hand","Sway gently and nod to the beat"];
@@ -57,7 +58,8 @@ async function queueSceneFrame(aid:number,i:number,x:any){
  const refId=x.reference_asset_id||profile?.reference_asset_id||a.PortraitAsset||fallback[0]?.id;
  if(!refId)throw new ApiError(409,"Upload the artist reference first.");
  const ref=byMime(await asset(aid,refId),"image/");await mediaUrl(ref);
- const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600)].filter(Boolean).join(" ");
+ const outfit=room===chicagoRoom?chicagoOutfits.find(item=>item.id===a.ChicagoWardrobe):undefined;
+ const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600),outfit?"Approved Chicago Warehouse wardrobe takes precedence over clothing in the reference: "+outfit.description+" Keep the reference face, skin tone, hair, build, headphones and hoops.":""].filter(Boolean).join(" ");
  return checked(await db.from("artist_jobs").insert({artist_id:aid,shot_no:i,action:"Scene frame",state:"Queued",due_at:now(),details:{title:ROOMS[room]+" · "+ANGLES[angle],room,angle,reference_asset_id:ref.id,shot_updated_at:s.updated_at,prompt,model:"gpt-image-2.6-flare",result_asset_id:crypto.randomUUID()}}).select().single());
 }
 async function astraDirection(aid:number,x:any){
@@ -104,6 +106,7 @@ async function saveRecord(x:any){
  delete data.WebsitePublished;delete data.WebsitePublishedAt;
  if(kind==="Releases")for(const key of ["YouTubeId","YouTubeUrl","PremiereAt","LaunchCopy","CopyModel","PlanShots","PlanAudio","PlanRenderer","PlanQueued","MasterReady"])delete data[key];
  if(kind==="Artists"){
+  delete data.ChicagoWardrobe;delete data.ChicagoWardrobeApprovedAt;
   if(!data.Name?.trim()||!data.Genre?.trim()||(id&&id!==aid))throw new ApiError(400,"Artist name and musical style are required.");
   for(const [field,prefix] of [["PortraitAsset","image/"],["RehearsalAudio","audio/"]])if(data[field]&&id)byMime(await asset(aid,data[field]),prefix);
  }else if(aid){await workspace(aid);data.Artist=String(aid);}else if(!["Contacts","Income"].includes(kind))throw new ApiError(400,"Choose an artist.");
@@ -127,6 +130,17 @@ async function saveRecord(x:any){
   else if(!old.length)checked(await db.from("release_assets").insert({artist_id:aid,release_id:result.id,asset_id,purpose}));
  }
  return result;
+}
+async function approveWardrobe(aid:number,x:any){
+ if(aid!==1||x.confirm!=="APPROVE_WARDROBE")throw new ApiError(400,"Confirm Sol Vale’s Chicago Warehouse outfit.");
+ const outfit=chicagoOutfits.find(item=>item.id===x.outfit);
+ if(!outfit)throw new ApiError(400,"Choose a Chicago Warehouse outfit.");
+ const record=await artist(aid),rev=int(x.rev);
+ if(record.rev!==rev)throw new ApiError(409,"The artist changed. Refresh and review your outfit again.");
+ if(record.data.ChicagoWardrobe===outfit.id)return record;
+ const updated=checked(await db.from("studio_records").update({data:{...record.data,ChicagoWardrobe:outfit.id,ChicagoWardrobeApprovedAt:now()}}).eq("id",aid).eq("kind","Artists").eq("rev",rev).select().maybeSingle());
+ if(!updated)throw new ApiError(409,"The artist changed. Refresh and review your outfit again.");
+ return updated;
 }
 async function websitePublication(aid:number,id:number,x:any){
  const release=checked(await db.from("studio_records").select("*").eq("id",id).eq("artist_id",aid).eq("kind","Releases").eq("rev",int(x.rev)).single());
@@ -340,6 +354,7 @@ Deno.serve(async req=>{
   if(p[1]==="shots"&&p.length===4)return json(await shotAction(aid,int(p[2]),p[3],x));
   if(p[1]==="shots"&&p[3]==="takes"&&p.length===6)return json(await takeAction(aid,int(p[2]),p[4],p[5],x));
   if(p[1]==="scene-profile")return json(await saveSceneProfile(aid,x));
+  if(p[1]==="wardrobe"&&p.length===2)return json(await approveWardrobe(aid,x));
   if(p[1]==="scene-frame")return json(await queueSceneFrame(aid,int(p[2]),x));
   if(p[1]==="generate"){
    const model=x.model||"h3-max",rate=model==="h3-max"?128:model==="veo-3.1-fast"?80:0;

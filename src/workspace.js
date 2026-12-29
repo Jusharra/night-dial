@@ -2,6 +2,7 @@ import {createStage} from './rehearsal.js'
 import {mountRehearsalEdit} from './rehearsal-edit.js'
 import {rooms,moves,angles} from './shots.js'
 import {ink} from './resident-art.js'
+import {chicagoOutfits,chicagoRoom} from '../supabase/functions/_shared/wardrobe.ts'
 
 export function mountWorkspace(transport={}){
  const $=id=>document.getElementById(id)
@@ -25,7 +26,9 @@ export function mountWorkspace(transport={}){
  let directory=null,detail=null,route=null,currentShot=null,readySelection=new Set(),editSelection=new Set(),filter='All stages',movementScene='all',productionScene='all',currentPlanId=null,motionModel='h3-max'
  let view='frame',stage=null,raf=0,dirty=false,working=false,loadSerial=0,toastTimer
  const roomOptions=rooms.map((r,i)=>[i,r[0]]),angleOptions=angles.map((x,i)=>[i,x]),moveOptions=moves.map((x,i)=>[i,x])
- const tabs=[['overview','Overview'],['movement','Movement Studio'],['production','Production'],['publishing','Schedule & Publishing'],['business','Licensing & Revenue']]
+ const tabs=[['overview','Overview'],['creator','Artist Creator'],['movement','Movement Studio'],['production','Production'],['publishing','Schedule & Publishing'],['business','Licensing & Revenue']]
+ const hasCreator=()=>directory.hosted&&artistId()===1
+ const chicagoOutfit=()=>chicagoOutfits.find(item=>item.id===detail.artist.data.ChicagoWardrobe)
  const shotRow=()=>detail?.shots.find(s=>s.shot_no===currentShot)
  const artistId=()=>Number(route?.aid)
  const motionRate=()=>motionModel==='veo-3.1-fast'?80:128
@@ -111,7 +114,20 @@ export function mountWorkspace(transport={}){
  }
  function workspaceHeader(){
    const a=detail.artist,p=portrait(a,detail.assets),data=a.data
-   return '<div class="hero" style="--artist-ink:'+ink(a.id)+'">'+(p?image(p.id):'<div class="studio-record" aria-hidden="true"><span></span></div>')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.map(([k,label])=>'<a class="'+(route.tab===k?'active':'')+'" href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
+   return '<div class="hero" style="--artist-ink:'+ink(a.id)+'">'+(p?image(p.id):'<div class="studio-record" aria-hidden="true"><span></span></div>')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.filter(([key])=>key!=='creator'||hasCreator()).map(([k,label])=>'<a '+(route.tab===k?'class="active" aria-current="page" ':'')+'href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
+ }
+ function creator(){
+   const assets=detail.assets.filter(a=>a.backup_state==='BackedUp'&&imgUrl(a.id))
+   const sheet=assets.find(a=>a.filename==='sol-vale-character-sheet.png')
+   const board=assets.find(a=>a.filename==='sol-vale-chicago-wardrobe.png')
+   const original=portrait(detail.artist,detail.assets),approved=chicagoOutfit()
+   const reference=sheet||original
+   return '<section class="panel creator-sheet" aria-labelledby="sheet-heading"><div class="creator-heading"><div><h2 id="sheet-heading">Character sheet</h2><p>Sol Vale’s base look</p></div>'+(reference?button('View full image','play:'+reference.id,'small'):'')+'</div>'+
+     (reference?image(reference.id,'creator-model-sheet',sheet?'Sol Vale from the front, three-quarter, profile and mixer views':'Sol Vale’s original DJ portrait'):empty('Character reference unavailable.'))+
+     '<div class="creator-signature"><span>Natural curls</span><span>Ivory headphones</span><span>Gold hoops</span><span>Burnt-orange jacket</span></div></section>'+
+     '<form id="wardrobeForm" class="panel creator-wardrobe"><fieldset><legend>Chicago Warehouse wardrobe</legend><p id="wardrobeStatus">'+(approved?'Approved · '+e(approved.name):'Choose an outfit to review and approve.')+'</p><div class="wardrobe-grid">'+
+     chicagoOutfits.map((item,index)=>'<label class="wardrobe-option"><span class="wardrobe-photo wardrobe-photo-'+index+'">'+(board?image(board.id,'',''):'')+'</span><span class="wardrobe-choice"><input type="radio" name="outfit" value="'+item.id+'" required '+(approved?.id===item.id?'checked':'')+'/><span><strong>'+e(item.name)+'</strong><span class="wardrobe-description">'+e(item.description)+'</span></span></span></label>').join('')+
+     '</div></fieldset><div class="actions"><button type="submit" class="primary" disabled>Approve outfit</button>'+aHref('Open Movement Studio',artistLink(artistId(),'movement'),'button')+'</div></form>'
  }
  function stat(label,big,sub){return '<div class="stat"><small>'+e(label)+'</small><strong>'+e(big)+'</strong><p>'+e(sub)+'</p></div>'}
  function overview(){
@@ -132,7 +148,9 @@ export function mountWorkspace(transport={}){
  }
  function sceneFrameInfo(room,angle,id){
    const rows=sceneFrameRows(room,angle),match=rows.find(r=>r.asset_id===id),profile=detail.scene_profiles?.find(r=>r.room===Number(room))
-   return '<div class="scene-frame-info">'+(match?image(id,'','Scene opening frame'):'<div class="scene-frame-placeholder">No matching frame selected</div>')+'<div><strong>'+e(rooms[room][0])+'</strong><p>'+e(match?(match.angle===Number(angle)?'Matching camera':'Same-scene reference · different camera')+' · '+(match.approved?'approved frame':'awaiting frame approval'):'Choose a scene frame, generate one, or upload an image.')+'</p>'+(profile?.look?'<p>'+e(profile.look)+'</p>':'')+'</div></div>'
+   const outfit=Number(room)===chicagoRoom?chicagoOutfit():null
+   const olderFrame=match&&outfit&&Date.parse(match.created_at)<Date.parse(detail.artist.data.ChicagoWardrobeApprovedAt)
+   return '<div class="scene-frame-info">'+(match?image(id,'','Scene opening frame'):'<div class="scene-frame-placeholder">No matching frame selected</div>')+'<div><strong>'+e(rooms[room][0])+'</strong><p>'+e(match?(match.angle===Number(angle)?'Matching camera':'Same-scene reference · different camera')+' · '+(match.approved?'approved frame':'awaiting frame approval'):'Choose a scene frame, generate one, or upload an image.')+'</p>'+(outfit?'<p><strong>Wardrobe</strong> · '+e(outfit.name)+(olderFrame?' · This frame predates the outfit. Check the clothing before rendering.':'')+'</p>':'')+(profile?.look?'<p>'+e(profile.look)+'</p>':'')+'</div></div>'
  }
  function sceneFrameControls(s,d,editable){
    const rows=sceneFrameRows(d.room,d.angle),selected=rows.some(r=>r.asset_id===s.frame_asset_id)?s.frame_asset_id:''
@@ -272,8 +290,21 @@ export function mountWorkspace(transport={}){
    for(const el of document.querySelectorAll('[data-nav]'))el.classList.toggle('active',el.dataset.nav===(route.page==='artist'?'artists':route.page))
    $('breadcrumb').innerHTML=route.page==='artist'?'<a href="#artists">Artists</a> / '+e(name(detail.artist)):'Night Dial / '+e(route.page[0].toUpperCase()+route.page.slice(1))
    if(route.page==='artist'){
-     const content=route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
+     const content=route.tab==='creator'&&hasCreator()?creator():route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
      screen.innerHTML=workspaceHeader()+content
+     const wardrobeForm=$('wardrobeForm')
+     if(wardrobeForm){
+       const submit=wardrobeForm.querySelector('[type=submit]')
+       wardrobeForm.onchange=()=>{submit.disabled=working||wardrobeForm.elements.outfit.value===chicagoOutfit()?.id}
+       wardrobeForm.onsubmit=async event=>{
+         event.preventDefault()
+         const outfit=wardrobeForm.elements.outfit.value
+         if(!outfit||outfit===chicagoOutfit()?.id)return
+         submit.disabled=true
+         await act(()=>api('/'+artistId()+'/wardrobe',{outfit,rev:detail.artist.rev,confirm:'APPROVE_WARDROBE'}),'Chicago Warehouse outfit approved')
+         if(wardrobeForm.isConnected)wardrobeForm.onchange()
+       }
+     }
      if(route.tab==='movement'&&shotRow()){
        showPreview(view)
        const form=$('directionForm')
