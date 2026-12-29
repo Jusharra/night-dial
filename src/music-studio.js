@@ -11,15 +11,23 @@ function sourceRow(asset,track){
   <button type="button" data-audition="${id}" class="small">Listen</button></div>`
 }
 
-export function musicStudio(artist,assets,mediaUrl,productionUrl){
+export function musicStudio(artist,assets,mediaUrl,productionUrl,stableAudio){
   const state=musicState(artist.data),recipe=state.draft?.recipe,tracks=new Map(recipe?.tracks.map(track=>[track.id,track]))
   const sources=assets.filter(a=>['Source','Music'].includes(a.media_role)&&a.mime.startsWith('audio/')&&a.backup_state==='BackedUp'&&!a.filename.endsWith(musicMasterSuffix))
   const candidate=state.draft?.assetId,approved=state.approved.some(mix=>mix.assetId===candidate)
   const player=(id,label)=>mediaUrl(id)?`<audio controls preload="none" aria-label="${escape(label)}" src="${escape(mediaUrl(id))}"></audio>`:''
   return `<section id="musicStudio" aria-labelledby="musicHeading">
-    <div class="section-title"><div><h2 id="musicHeading">Music Studio</h2><p>Import a Stable Audio mix or aligned stems for ${escape(artist.data.Name)}.</p></div></div>
+    <div class="section-title"><div><h2 id="musicHeading">Music Studio</h2><p>Generate or import audio for ${escape(artist.data.Name)}.</p></div></div>
     <div class="two music-workbench">
       <section class="panel"><h3>Audio sources</h3>
+        <details id="stableAudioPanel" class="music-provider"><summary>Generate with Stable Audio</summary>
+          ${stableAudio?.connected?`<label>Source title<input id="stableTitle" maxlength="80" autocomplete="off"/></label>
+          <label>Music prompt<textarea id="stablePrompt" maxlength="1600" rows="3" placeholder="Soulful deep house, warm bass, swung percussion…"></textarea></label>
+          <label>Duration (seconds)<input id="stableSeconds" type="number" min="1" max="360" step="1" value="32"/></label>
+          <div class="actions">${action(`Generate · ${stableAudio.credits} credits`,'stable-generate','primary')}<small>Uses the BPM from Loop and mix</small></div>
+          <output id="stableAudioStatus" class="message" role="status"></output>`:`<p><a class="button small" href="#settings">Connect in Settings</a></p>`}
+        </details>
+        <div id="stableAudioJobs" class="music-provider-jobs" hidden></div>
         <label>Import WAV or MP3<input id="musicFiles" type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" multiple/></label>
         <div class="actions">${action('Upload audio','import','small')}<small>48 MB per file</small></div>
         <p class="music-source-note">Select one mix or up to eight stems with a common start.</p>
@@ -49,11 +57,11 @@ export function musicStudio(artist,assets,mediaUrl,productionUrl){
   </section>`
 }
 
-export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onBusy,onSaved,refresh}){
+export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onBusy,onSaved,refresh,stableAudio}){
   const get=id=>root.querySelector(`#${id}`)
   const status=get('musicStatus'),sources=get('musicSources'),loopPlayer=get('musicLoopPlayer'),sourcePlayer=get('musicSourcePlayer')
   const abort=new AbortController()
-  let record=artist,busy=false,renderer=null,previewUrl='',prepared=null
+  let record=artist,busy=false,renderer=null,previewUrl='',prepared=null,stableTimer,stableInProgress=false,stableRequest
   const tell=text=>{if(!abort.signal.aborted)status.textContent=text}
   const beforeLeaving=event=>{if(busy){event.preventDefault();event.returnValue=''}}
   window.addEventListener('beforeunload',beforeLeaving)
@@ -74,10 +82,12 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
     get('musicReview').hidden=!unchanged||!candidate||state().approved.some(mix=>mix.assetId===candidate)||!mediaUrl(candidate)
     root.querySelector('[data-music=build]').disabled=busy||(unchanged&&!!candidate&&!!mediaUrl(candidate))
     root.querySelector('[data-music=save]').disabled=busy||unchanged
+    const generate=root.querySelector('[data-music=stable-generate]')
+    if(generate)generate.disabled=busy||stableInProgress
   }
   function setBusy(value){
     busy=value;onBusy(value)
-    for(const el of root.querySelectorAll('input,button'))el.disabled=value
+    for(const el of root.querySelectorAll('input,textarea,button'))el.disabled=value
     sync()
   }
   async function save(value){
@@ -99,8 +109,42 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
     const body=new FormData();body.set('file',file);body.set('role','Source')
     return api(`/${artist.id}/upload`,body)
   }
+  const tellStable=text=>{if(!abort.signal.aborted&&get('stableAudioStatus'))get('stableAudioStatus').textContent=text}
+  async function pollStableAudio(){
+    clearTimeout(stableTimer)
+    if(abort.signal.aborted)return
+    if(busy){stableTimer=setTimeout(pollStableAudio,4000);return}
+    try{
+      const {jobs,assets}=await api(`/${artist.id}/stable-audio`,{action:'status'})
+      if(abort.signal.aborted)return
+      stableInProgress=jobs.some(job=>['Queued','Submitting','Rendering','Downloading'].includes(job.state))
+      const area=get('stableAudioJobs')
+      area.hidden=!jobs.length
+      area.innerHTML=jobs.slice(0,4).map(job=>`<p><strong>${escape(job.title)}</strong> · ${escape(job.message||(job.state==='Queued'?'Queued for Stable Audio':job.state))}</p>`).join('')
+      for(const asset of assets){
+        if(asset.backup_state==='BackedUp'&&!sources.querySelector(`input[value="${asset.id}"]`))sources.insertAdjacentHTML('afterbegin',sourceRow(asset))
+      }
+      if(stableInProgress)stableTimer=setTimeout(pollStableAudio,12000)
+      sync()
+    }catch(error){tellStable(error.message);if(!abort.signal.aborted&&stableInProgress)stableTimer=setTimeout(pollStableAudio,15000)}
+  }
+  async function generateSource(){
+    const title=get('stableTitle').value.trim(),prompt=get('stablePrompt').value.trim(),seconds=get('stableSeconds').valueAsNumber,bpm=timing().bpm
+    if(!title||!prompt||!Number.isInteger(seconds)||seconds<1||seconds>360||!Number.isInteger(bpm)||bpm<60||bpm>180){
+      tellStable('Enter a title, prompt, duration of 1–360 seconds and BPM of 60–180.');return
+    }
+    if(!confirm(`Submit one Stable Audio generation for ${stableAudio.credits} Stability API credits?`))return
+    const fingerprint=JSON.stringify([title,prompt,seconds,bpm])
+    if(stableRequest?.fingerprint!==fingerprint)stableRequest={fingerprint,id:crypto.randomUUID()}
+    setBusy(true);tellStable('Queuing generation…')
+    try{
+      await api(`/${artist.id}/stable-audio`,{action:'generate',title,prompt,seconds,bpm,request_id:stableRequest.id,credits:stableAudio.credits,confirm:'GENERATE_STABLE_AUDIO'})
+      stableRequest=null;stableInProgress=true;tellStable('Queued. The track will appear in Audio sources after backup.')
+    }catch(error){tellStable(error.message)}
+    finally{if(!abort.signal.aborted){setBusy(false);await pollStableAudio()}}
+  }
   root.addEventListener('input',event=>{
-    if(event.target===get('musicFiles'))return
+    if(event.target===get('musicFiles')||event.target.closest?.('#stableAudioPanel'))return
     onDirty(!draftMatches());prepared=null;resetPreview();sync()
   })
   root.addEventListener('click',async event=>{
@@ -112,6 +156,7 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
       loopPlayer.pause();sourcePlayer.src=url;sourcePlayer.hidden=false;sourcePlayer.play().catch(()=>{});return
     }
     if(!task)return
+    if(task==='stable-generate')return generateSource()
     setBusy(true)
     try{
       if(task==='import'){
@@ -162,5 +207,6 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
     finally{if(!abort.signal.aborted)setBusy(false)}
   })
   sync()
-  return ()=>{window.removeEventListener('beforeunload',beforeLeaving);abort.abort();renderer?.close();renderer=null;resetPreview();onBusy(false)}
+  if(stableAudio?.connected)void pollStableAudio()
+  return ()=>{clearTimeout(stableTimer);window.removeEventListener('beforeunload',beforeLeaving);abort.abort();renderer?.close();renderer=null;resetPreview();onBusy(false)}
 }

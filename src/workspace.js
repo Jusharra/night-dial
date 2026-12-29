@@ -289,7 +289,7 @@ export function mountWorkspace(transport={}){
        '<div class="section-title"><h2>Revenue</h2>'+button('+ Income','record:Income:0')+'</div>'+recordList(revenue)+'<div class="section-title"><h2>Contacts</h2>'+button('+ Contact','record:Contacts:0')+'</div>'+recordList(records('Contacts',rows))
  }
  function settings(){
-   const connections=[['fal video','FAL_KEY',directory.falSaved??directory.fal,'Generate cinematic movement clips using H3 Max or Veo 3.1 Fast.',directory.falStatus],['ElevenLabs','ELEVENLABS_API_KEY',directory.eleven,'Generate preview music and voice when needed.'],...(directory.hosted?[['OpenAI assistant','OPENAI_API_KEY',directory.openai,'Optional API key for Astra motion direction and Sol or Astra launch copy. Manual direction and Studio drafts work without an API key.']]:[]),['YouTube RTMP','YOUTUBE_RTMP_URL',directory.connected.includes('YouTube'),'Send approved scheduled streams to YouTube.'],['Twitch RTMP','TWITCH_RTMP_URL',directory.connected.includes('Twitch'),'Send approved scheduled streams to Twitch.']]
+   const connections=[['fal video','FAL_KEY',directory.falSaved??directory.fal,'Generate cinematic movement clips using H3 Max or Veo 3.1 Fast.',directory.falStatus],['ElevenLabs','ELEVENLABS_API_KEY',directory.eleven,'Generate preview music and voice when needed.'],...(directory.hosted?[['OpenAI assistant','OPENAI_API_KEY',directory.openai,'Optional API key for Astra motion direction and Sol or Astra launch copy. Manual direction and Studio drafts work without an API key.'],['Stable Audio','STABILITY_API_KEY',directory.stableAudio,'Generate audio sources in Music Studio using Stability Platform API credits.']]:[]),['YouTube RTMP','YOUTUBE_RTMP_URL',directory.connected.includes('YouTube'),'Send approved scheduled streams to YouTube.'],['Twitch RTMP','TWITCH_RTMP_URL',directory.connected.includes('Twitch'),'Send approved scheduled streams to Twitch.']]
    return title('Owner preferences','Settings','Manage your account, provider connections and private storage.')+(transport.profile?'<div class="panel" style="margin-bottom:18px"><div class="row"><div><h2>My profile</h2><p>Owner account · '+e(transport.profile.email)+'</p></div>'+status('Owner')+'</div><div class="actions" style="margin-top:16px">'+button('Change email','change-email','small')+button('Change password','change-password','small')+aHref('Reset password','/admin/reset/','button small')+'</div></div>':'')+'<div class="panel"><div class="row"><h2>Supabase storage</h2>'+status('Connected')+'</div><p>'+size(directory.bytes)+' used of 1 GB · Free plan</p><div class="storage-track" style="margin:15px 0"><i style="width:'+Math.min(100,100*directory.bytes/directory.limit)+'%"></i></div><p>New takes are uploaded and verified automatically. Outputs exceeding the free storage allowance remain available from the provider for download and backup retry while the provider URL is valid.</p></div><div class="section-title"><h2>Provider connections</h2></div><div class="two">'+connections.filter(c=>!directory.hosted||!c[1].endsWith('_RTMP_URL')).map(([label,key,saved,description,connection])=>'<div class="panel"><div class="row"><h3>'+e(label)+'</h3>'+badge(connection||(saved?'Key saved':'Not connected'),connection==='API key rejected'||connection==='Connection check unavailable'?'warn':saved?'':'neutral')+'</div><p style="margin:12px 0">'+e(description)+'</p>'+button(saved?'Update connection':'Connect','connect:'+key,'small')+(key==='FAL_KEY'?'<a class="button small" href="https://fal.ai/dashboard/keys" target="_blank" rel="noreferrer">fal API keys ↗</a>':'')+'</div>').join('')+'</div>'
  }
  function paint(){
@@ -298,11 +298,12 @@ export function mountWorkspace(transport={}){
    for(const el of document.querySelectorAll('[data-nav]'))el.classList.toggle('active',el.dataset.nav===(route.page==='artist'?'artists':route.page))
    $('breadcrumb').innerHTML=route.page==='artist'?'<a href="#artists">Artists</a> / '+e(name(detail.artist)):'Night Dial / '+e(route.page[0].toUpperCase()+route.page.slice(1))
    if(route.page==='artist'){
-     const content=route.tab==='music'&&hasCreator()?musicStudio(detail.artist,detail.assets,imgUrl,artistLink(artistId(),'production')):route.tab==='creator'&&hasCreator()?creator():route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
+     const stableAudio={connected:directory.stableAudio,credits:directory.stableAudioCredits}
+     const content=route.tab==='music'&&hasCreator()?musicStudio(detail.artist,detail.assets,imgUrl,artistLink(artistId(),'production'),stableAudio):route.tab==='creator'&&hasCreator()?creator():route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
      screen.innerHTML=workspaceHeader()+content
      if($('musicStudio')){
        const aid=artistId(),root=$('musicStudio')
-       closeMusicStudio=mountMusicStudio(root,{artist:detail.artist,api,mediaUrl:imgUrl,
+       closeMusicStudio=mountMusicStudio(root,{artist:detail.artist,api,mediaUrl:imgUrl,stableAudio,
          loadAsset:(id,signal)=>loadBackedUpMedia(aid,id,signal),onDirty:value=>{dirty=value},onBusy:value=>{working=value},
          onSaved:record=>{
            if(!root.isConnected)return
@@ -676,6 +677,11 @@ export function mountWorkspace(transport={}){
      })
    }
    if(action==='connect'){
+     if(arg==='STABILITY_API_KEY')return modalForm('Connect Stable Audio',field('Stability Platform API key','key','','password',true)+
+       '<p><a href="https://platform.stability.ai/account/keys" target="_blank" rel="noopener noreferrer">Open Stability API keys ↗</a></p>','Verify and save',async fd=>{
+       const result=await api('/settings',{name:arg,key:String(fd.get('key')).trim()})
+       return `Stable Audio connected · ${result.credits.toLocaleString(undefined,{maximumFractionDigits:2})} API credits available`
+     })
      return modalForm('Provider connection',field(arg==='FAL_KEY'?'fal API key':'Key or RTMP URL','key','','password',true)+(arg==='FAL_KEY'&&directory.hosted?'<p>The API key is verified before saving. Paid generation also requires fal credits.</p>':'<p>Saved securely on the production backend.</p>'),'Save connection',async fd=>{await api('/settings',{name:arg,key:String(fd.get('key')).trim()});return 'Connection saved'})
    }
    if(action==='gen-music'||action==='gen-voice'){

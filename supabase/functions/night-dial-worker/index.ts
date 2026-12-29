@@ -1,5 +1,6 @@
 import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now,requireFal} from "../_shared/studio.ts";
 import {readMp4Metadata,verifyDuration} from "../_shared/mp4.ts";
+import {readStableAudio,stableAudioAction,stabilityKey,StabilityError,submitStableAudio} from "../_shared/stable-audio.ts";
 const H3="https://queue.fal.run/minimax/h3-max/image-to-video",VEO="https://queue.fal.run/fal-ai/veo3.1/fast/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose",SCALE="https://queue.fal.run/fal-ai/workflow-utilities/scale-video";
 const MERGE="https://queue.fal.run/fal-ai/ffmpeg-api/merge-videos",SOUNDTRACK="https://queue.fal.run/fal-ai/ffmpeg-api/merge-audio-video";
 const safeError=(e:any)=>e instanceof ApiError?e.message:"The cloud worker could not complete this step.";
@@ -207,6 +208,39 @@ async function produceSceneFrame(j:any){
   await jobChange(j.id,"Failed",{result_message:safeError(e)+" No automatic paid retry."});
  }
 }
+async function advanceStableAudio(j:any){
+ const d=j.details;
+ const saved=checked(await db.from("artist_assets").select("id").eq("artist_id",j.artist_id).eq("id",d.asset_id).maybeSingle());
+ if(saved){await jobChange(j.id,"Done",{result_asset_id:saved.id,result_message:"Added to Audio sources."});return;}
+ const key=await secret(stabilityKey);
+ const defer=(message:string)=>jobChange(j.id,"Rendering",{due_at:new Date(Date.now()+75000).toISOString(),result_message:message});
+ const failure=(e:unknown)=>e instanceof StabilityError?e.message:safeError(e);
+ if(j.state==="Queued"){
+  if(!key){await fail(j,"Connect the Stability API key first. No generation submitted.");return;}
+  if(await bytesUsed()+d.seconds*40000+100000>limit){await fail(j,"Insufficient private storage. No generation submitted.");return;}
+  const claim=checked(await db.from("artist_jobs").update({state:"Submitting"}).eq("id",j.id).eq("state","Queued").select("id").maybeSingle());
+  if(!claim)return;
+  try{
+   const id=await submitStableAudio(key,d.prompt,d.seconds);
+   await jobChange(j.id,"Rendering",{details:{...d,generation_id:id,submitted_at:now()},due_at:new Date(Date.now()+75000).toISOString(),result_message:"Generating with Stable Audio."});
+  }catch(e){await fail(j,failure(e)+" Check your Stability account before trying again.");}
+  return;
+ }
+ if(!d.generation_id){await fail(j,"The submission was interrupted. Check your Stability account before trying again.");return;}
+ if(Date.now()-Date.parse(d.submitted_at)>6*60*60*1000){await fail(j,"The result was not saved within six hours. Check your Stability account before trying again.");return;}
+ if(!key){await defer("Reconnect the Stability API key to retrieve this result.");return;}
+ try{
+  const output=await readStableAudio(key,d.generation_id,maxFile);
+  if(!output){await defer("Generating with Stable Audio.");return;}
+  if(await bytesUsed()+output.bytes.byteLength>limit){await defer("Free private storage so the worker can save this result.");return;}
+  const title=String(d.title).slice(0,75);
+  const a=await backupBytes(j.artist_id,"Source",`${title} - Stable Audio ${j.id}.mp3`,"audio/mpeg",output.bytes,`stability/${d.generation_id}`,d.asset_id);
+  await jobChange(j.id,"Done",{details:{...d,seed:output.seed},result_asset_id:a.id,result_message:"Added to Audio sources."});
+ }catch(e){
+  if(e instanceof StabilityError&&[400,404,422].includes(e.status))await fail(j,e.message);
+  else await defer(failure(e));
+ }
+}
 Deno.serve(async req=>{
  if(req.method!=="POST")return json({error:"Use POST."},405);
  const stamp=req.headers.get("x-night-dial-timestamp")||"",signature=req.headers.get("x-night-dial-signature")||"";
@@ -218,6 +252,9 @@ Deno.serve(async req=>{
  if(!await crypto.subtle.verify("HMAC",key,bytes,new TextEncoder().encode(stamp)))return json({error:"Worker authentication required."},401);
  const claimed=checked(await db.rpc("studio_claim_worker"));if(!claimed)return json({status:"busy"});
  try{
+  const [stable]=checked(await db.from("artist_jobs").select("*").eq("action",stableAudioAction)
+   .in("state",["Queued","Submitting","Rendering","Downloading"]).lte("due_at",now()).order("due_at").limit(1));
+  if(stable){await advanceStableAudio(stable);return json({status:"processed",job:stable.id});}
   const jobs=checked(await db.from("artist_jobs").select("*").in("action",["Movement","Export","Music","Voice","Scene frame"]).in("state",["Submitting","Rendering","Downloading","Queued"]).lte("due_at",now()).order("id").limit(45));
   const active=jobs.find(j=>j.state!=="Queued");
   const j=active||jobs[0];if(!j)return json({status:"idle"});

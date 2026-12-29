@@ -2,6 +2,7 @@ import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChan
 import {cleanCopy,generateCopy} from "../_shared/launch-copy.ts";
 import {chicagoOutfits,chicagoRoom} from "../_shared/wardrobe.ts";
 import {isHourMaster,musicMasterSuffix,musicState,readMusicRecipe} from "../_shared/music-recipe.ts";
+import {stableAudioAction,stableAudioCredits,stableAudioModel,stabilityBalance,stabilityKey,StabilityError} from "../_shared/stable-audio.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
 const ANGLES=["Front wide","Side portrait","Mixer detail"];
 const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold one headphone cup against the ear and nod","Slide the channel fader smoothly","Greet the room with a relaxed wave and return to the mixer","Tap a cue pad with one finger, then lift the hand","Sway gently and nod to the beat"];
@@ -77,13 +78,13 @@ async function astraDirection(aid:number,x:any){
  return direction(aid,result);
 }
 async function directory(){
- const [records,workspaces,assets,shots,used,fal,eleven,openai,takes]=await Promise.all([
+ const [records,workspaces,assets,shots,used,fal,eleven,openai,takes,stability]=await Promise.all([
   db.from("studio_records").select("*").order("id"),db.from("artist_workspaces").select("*").order("artist_id"),
-  db.from("artist_assets").select("*").eq("media_role","Reference"),db.from("movement_shots").select("artist_id,shot_no,state"),bytesUsed(),secret("FAL_KEY"),secret("ELEVENLABS_API_KEY"),secret("OPENAI_API_KEY"),db.from("movement_takes").select("artist_id,shot_no").eq("status","Approved")]);
+  db.from("artist_assets").select("*").eq("media_role","Reference"),db.from("movement_shots").select("artist_id,shot_no,state"),bytesUsed(),secret("FAL_KEY"),secret("ELEVENLABS_API_KEY"),secret("OPENAI_API_KEY"),db.from("movement_takes").select("artist_id,shot_no").eq("status","Approved"),secret(stabilityKey)]);
  const [views,falStatus]=await Promise.all([assetViews(checked(assets)),falConnection(fal)]);
  const approved=new Set(checked(takes).map(t=>t.artist_id+":"+t.shot_no));
  return {records:checked(records),workspaces:checked(workspaces),assets:views,shots:checked(shots).map(s=>({...s,has_approved:approved.has(s.artist_id+":"+s.shot_no)})),
-  bytes:used,limit,hosted:true,fal:falStatus==="Connected",falStatus,falSaved:!!fal,eleven:!!eleven,openai:!!openai,connected:[]};
+  bytes:used,limit,hosted:true,fal:falStatus==="Connected",falStatus,falSaved:!!fal,eleven:!!eleven,openai:!!openai,stableAudio:!!stability,stableAudioCredits,connected:[]};
 }
 async function detail(aid:number){
  const [ws,a,records,assets,shots,jobs,links,sceneProfiles,sceneFrames,takes]=await Promise.all([workspace(aid),artist(aid),
@@ -157,6 +158,32 @@ async function musicMaster(aid:number,id:string){
  }finally{await reader.cancel().catch(()=>{});}
  if(received!==header.length||!isHourMaster(header,Number(a.bytes)))throw new ApiError(422,"The uploaded mix did not verify as a one-hour Music Studio master.");
  return a;
+}
+async function stableAudioStudio(aid:number,x:any){
+ await workspace(aid);
+ const query=()=>db.from("artist_jobs").select("id,state,details,result_asset_id,result_message").eq("artist_id",aid).eq("action",stableAudioAction);
+ if(x.action==="status"){
+  const jobs=checked(await query().order("id",{ascending:false}).limit(6));
+  const ids=jobs.flatMap(j=>j.result_asset_id?[j.result_asset_id]:[]);
+  const assets=ids.length?await assetViews(checked(await db.from("artist_assets").select("*").eq("artist_id",aid).in("id",ids))):[];
+  return {jobs:jobs.map(j=>({id:j.id,state:j.state,title:j.details.title,seconds:j.details.seconds,result_asset_id:j.result_asset_id,message:j.result_message})),assets};
+ }
+ const title=typeof x.title==="string"?x.title.trim():"",brief=typeof x.prompt==="string"?x.prompt.trim():"";
+ if(x.action!=="generate"||x.confirm!=="GENERATE_STABLE_AUDIO"||x.credits!==stableAudioCredits||!title||title.length>80||!brief||brief.length>1600||
+   !Number.isInteger(x.seconds)||x.seconds<1||x.seconds>360||!Number.isInteger(x.bpm)||x.bpm<60||x.bpm>180||
+   !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.request_id))throw new ApiError(400,"Choose a title, prompt, duration (1–360 seconds) and BPM, then confirm the generation estimate.");
+ const previous=async()=>checked(await query().eq("details->>request_id",x.request_id).maybeSingle());
+ const existing=await previous();if(existing)return {id:existing.id};
+ if(!await secret(stabilityKey))throw new ApiError(409,"Connect the Stability API key first.");
+ if(await bytesUsed()+x.seconds*40000+100000>limit)throw new ApiError(409,"Free private storage before starting this request.");
+ const prompt=`${brief}\nTempo target: ${x.bpm} BPM in 4/4. Use original musical material.`;
+ const result=await db.from("artist_jobs").insert({artist_id:aid,action:stableAudioAction,state:"Queued",due_at:now(),
+  details:{title,prompt,seconds:x.seconds,bpm:x.bpm,request_id:x.request_id,model:stableAudioModel,credits:stableAudioCredits,asset_id:crypto.randomUUID()}}).select("id").single();
+ if(result.error?.code==="23505"){
+  const duplicate=await previous();if(duplicate)return {id:duplicate.id};
+  throw new ApiError(409,"Wait for the current Stable Audio generation to finish.");
+ }
+ return checked(result);
 }
 async function editMusicStudio(aid:number,x:any){
  await workspace(aid);
@@ -365,7 +392,12 @@ Deno.serve(async req=>{
   if(path==="")return json(await directory());
   if(path==="/records")return json(await saveRecord(x));
   if(path==="/settings"){
-   if(!["FAL_KEY","ELEVENLABS_API_KEY","OPENAI_API_KEY"].includes(x.name)||!(/^[A-Za-z0-9_.:-]{12,512}$/).test(x.key))throw new ApiError(400,"Enter a valid provider API key.");
+   if(!["FAL_KEY","ELEVENLABS_API_KEY","OPENAI_API_KEY",stabilityKey].includes(x.name)||typeof x.key!=="string"||!(/^[A-Za-z0-9_.:-]{12,512}$/).test(x.key))throw new ApiError(400,"Enter a valid provider API key.");
+   if(x.name===stabilityKey){
+    let credits;try{credits=await stabilityBalance(x.key);}
+    catch(e){throw new ApiError(409,e instanceof StabilityError?e.message:"Stability AI could not verify the API key. Try again shortly.");}
+    await setSecret(x.name,x.key);return json({ok:true,credits});
+   }
    if(x.name==="FAL_KEY")await requireFal(x.key);
    if(x.name==="OPENAI_API_KEY"){
     const verified=await fetch("https://api.openai.com/v1/models",{headers:{Authorization:"Bearer "+x.key},signal:AbortSignal.timeout(8000)}).catch(()=>null);
@@ -401,6 +433,7 @@ Deno.serve(async req=>{
   if(p[1]==="scene-profile")return json(await saveSceneProfile(aid,x));
   if(p[1]==="wardrobe"&&p.length===2)return json(await approveWardrobe(aid,x));
   if(p[1]==="music"&&p.length===2)return json(await editMusicStudio(aid,x));
+  if(p[1]==="stable-audio"&&p.length===2)return json(await stableAudioStudio(aid,x));
   if(p[1]==="scene-frame")return json(await queueSceneFrame(aid,int(p[2]),x));
   if(p[1]==="generate"){
    const model=x.model||"h3-max",rate=model==="h3-max"?128:model==="veo-3.1-fast"?80:0;
