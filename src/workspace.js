@@ -304,7 +304,11 @@ export function mountWorkspace(transport={}){
        const aid=artistId(),root=$('musicStudio')
        closeMusicStudio=mountMusicStudio(root,{artist:detail.artist,api,mediaUrl:imgUrl,
          loadAsset:(id,signal)=>loadBackedUpMedia(aid,id,signal),onDirty:value=>{dirty=value},onBusy:value=>{working=value},
-         onSaved:record=>{if(root.isConnected)detail.artist=record},
+         onSaved:record=>{
+           if(!root.isConnected)return
+           detail.artist=record
+           directory.records=directory.records.map(item=>item.id===record.id?record:item)
+         },
          refresh:async message=>{dirty=false;await load(false);notify(message)}})
      }
      const wardrobeForm=$('wardrobeForm')
