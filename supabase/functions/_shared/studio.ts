@@ -87,7 +87,8 @@ export async function mediaUrl(a:any,seconds=3600){
 }
 export async function assetViews(rows:any[]){
  const result=rows.map(a=>({id:a.id,artist_id:a.artist_id,filename:a.filename,mime:a.mime,bytes:Number(a.bytes),
-   media_role:a.media_role,backup_state:a.deletion_pending?"Deleting":a.backup_state,created_at:a.created_at,url:null as string|null,archived:a.storage_parts?.length>1,deletion_pending:!!a.deletion_pending}));
+   media_role:a.media_role,backup_state:a.deletion_pending?"Deleting":a.backup_state,created_at:a.created_at,url:null as string|null,archived:a.storage_parts?.length>1,deletion_pending:!!a.deletion_pending,
+   shared_source:a.source_path?.startsWith("music-library/")===true}));
  const paths:Record<string,{index:number,key:string}[]>={};
  rows.forEach((a,i)=>{
    if(a.deletion_pending)return;

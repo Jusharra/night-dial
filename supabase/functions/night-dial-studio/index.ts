@@ -204,13 +204,12 @@ async function stableAudioStudio(aid:number,x:any){
 async function musicLibrary(aid:number,x:any){
  await workspace(aid);
  const sharedPath="music-library/",pageSize=24;
- const originals=()=>db.from("artist_assets").select("*").in("media_role",["Source","Music"]).like("mime","audio/%")
-  .eq("backup_state","BackedUp").eq("deletion_pending",false).lte("bytes",150_000_000)
+ const originals=()=>db.from("artist_assets").select("*").in("media_role",["Source","Music"]).like("mime","audio/%").lte("bytes",150_000_000)
   .not("source_path","like",sharedPath+"%").not("filename","like","%"+musicMasterSuffix);
  if(x.action==="list"){
   const offset=int(x.offset??0,0,100000);
   const [raw,artists,aliases]=await Promise.all([
-   originals().order("created_at",{ascending:false}).order("id").range(offset,offset+pageSize),
+   originals().or("backup_state.eq.BackedUp,deletion_pending.eq.true").order("created_at",{ascending:false}).order("id").range(offset,offset+pageSize),
    db.from("studio_records").select("id,artist_name:data->>Name").eq("kind","Artists"),
    db.from("artist_assets").select("source_path").eq("artist_id",aid).eq("backup_state","BackedUp").like("source_path",sharedPath+"%")
   ]);
@@ -219,7 +218,7 @@ async function musicLibrary(aid:number,x:any){
   return {assets:views.map(a=>({...a,artist_name:names.get(a.artist_id),in_studio:a.artist_id===aid||linked.has(sharedPath+a.id)})),next_offset:rows.length>pageSize?offset+pageSize:null};
  }
  if(x.action!=="use")throw new ApiError(400,"Choose a track from the audio library.");
- const source=checked(await originals().eq("id",x.asset_id).maybeSingle());
+ const source=checked(await originals().eq("id",x.asset_id).eq("backup_state","BackedUp").eq("deletion_pending",false).maybeSingle());
  if(!source?.storage_parts?.length)throw new ApiError(404,"This library track is unavailable.");
  if(source.artist_id===aid)return (await assetViews([source]))[0];
  const source_path=sharedPath+source.id;
@@ -235,7 +234,7 @@ async function editMusicStudio(aid:number,x:any){
  if(record.rev!==rev)throw new ApiError(409,"The artist workspace changed. Refresh before saving your mix.");
  const state=musicState(record.data);
  if(x.action==="save"){
-  let recipe;try{recipe=readMusicRecipe(x.recipe);}catch(e){throw new ApiError(400,(e as Error).message);}
+  let recipe;try{recipe=readMusicRecipe(x.recipe,true);}catch(e){throw new ApiError(400,(e as Error).message);}
   await Promise.all(recipe.tracks.map(async ({id})=>{
    const source=byMime(await asset(aid,id),"audio/");
    if(source.backup_state!=="BackedUp"||!source.storage_parts?.length)throw new ApiError(409,"Back up each audio source before using it.");
@@ -383,12 +382,27 @@ async function removeStorageParts(a:any){
  for(const part of a.storage_parts){
   if(!["studio-assets","studio-backups"].includes(part.bucket))throw new ApiError(409,"Unexpected storage bucket.");
   const storage=db.storage.from(part.bucket),removed=await storage.remove([part.key]);
-  if(removed.error||!removed.data?.length){const exists=await storage.exists(part.key);if(exists.error||exists.data)throw new ApiError(409,"Media removal is incomplete. Retry deletion from the media library.");}
+  if(removed.error||!removed.data?.length){
+   const exists=await storage.exists(part.key).catch(()=>({data:true}));
+   if(exists.data)throw new ApiError(409,"Media removal is incomplete. Retry deletion from the media library.");
+  }
  }
 }
 async function deleteVideoAsset(aid:number,id:string){
  const p={p_artist:aid,p_asset:id},a=await asset(aid,id);checked(await db.rpc("claim_video_asset_delete",p));
  await removeStorageParts(a);checked(await db.rpc("finish_video_asset_delete",p));
+}
+async function deleteStudioAudio(aid:number,id:string,x:any){
+ const mode=x.confirm==="DELETE_AUDIO"?"delete":x.confirm==="UNLINK_AUDIO"?"unlink":null;
+ if(!mode||!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))throw new ApiError(400,"Confirm the audio removal.");
+ await workspace(aid);
+ const params={p_artist:aid,p_asset:id,p_mode:mode};
+ const claimed=checked(await db.rpc("claim_studio_audio_delete",params));
+ if(claimed){
+  await removeStorageParts(claimed);
+  checked(await db.rpc("finish_studio_audio_delete",params));
+ }
+ return {ok:true,asset_ids:claimed?.asset_ids||[id]};
 }
 async function deleteProviderOutputs(j:any){
  const d={...j.details},ids=[...new Set([d.provider?.request_id,d.composition_provider?.request_id,d.reel_provider?.request_id].filter(id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)))];
@@ -466,6 +480,7 @@ Deno.serve(async req=>{
   if(p[1]==="assets"&&p[3]==="delete-video"){
    if(x.confirm!=="DELETE_VIDEO")throw new ApiError(400,"Confirm permanent video removal.");await deleteVideoAsset(aid,p[2]);return json({ok:true});
   }
+  if(p[1]==="assets"&&p[3]==="delete-audio"&&p.length===4)return json(await deleteStudioAudio(aid,p[2],x));
   if(p[1]==="shots"&&p.length===2){
    await workspace(aid);const d=await direction(aid,x);
    const frame=await sceneFrame(aid,d.direction.room,d.direction.angle,x.frame_asset_id||undefined);

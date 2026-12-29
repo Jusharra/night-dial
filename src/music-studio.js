@@ -4,17 +4,29 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 const clock=seconds=>{const centiseconds=Math.round(seconds*100);return `${Math.floor(centiseconds/6000)}:${((centiseconds%6000)/100).toFixed(2).padStart(5,'0')}`}
 const action=(label,name,style='')=>`<button type="button" data-music="${name}" class="${style}">${label}</button>`
 
+function deleteAudioButton(asset){
+  if(!asset)return ''
+  const linked=asset.shared_source, deleting=asset.backup_state==='Deleting'
+  const label=deleting?'Retry deletion':linked?'Remove link':'Delete'
+  return `<button type="button" class="small audio-delete" data-delete-audio="${escape(asset.id)}" data-audio-artist="${escape(asset.artist_id)}"
+    data-audio-name="${escape(asset.filename)}" data-audio-mode="${linked?'unlink':'delete'}" aria-label="${label} ${escape(asset.filename)}${linked?' from this artist':' from Supabase'}">${label}</button>`
+}
+
 function sourceRow(asset,track){
   const label=escape(asset.filename),id=escape(asset.id)
+  if(asset.backup_state==='Deleting')return `<div class="music-library-row"><span>${label} · Deletion pending</span>${deleteAudioButton(asset)}</div>`
   return `<div class="music-source"><label><input type="checkbox" name="source" value="${id}" ${track?'checked':''}/> <span>${label}</span></label>
   <label class="music-level"><span>Level (dB)</span><input type="number" data-level="${id}" min="-30" max="0" step="1" value="${track?.db??0}" aria-label="Level for ${label}" ${track?'':'disabled'}/></label>
-  <button type="button" data-audition="${id}" class="small">Listen</button></div>`
+  <div class="actions"><button type="button" data-audition="${id}" class="small">Listen</button>${deleteAudioButton(asset)}</div></div>`
 }
 
 export function musicStudio(artist,assets,mediaUrl,productionUrl,stableAudio){
   const state=musicState(artist.data),recipe=state.draft?.recipe,tracks=new Map(recipe?.tracks.map(track=>[track.id,track]))
-  const sources=assets.filter(a=>['Source','Music'].includes(a.media_role)&&a.mime.startsWith('audio/')&&a.backup_state==='BackedUp'&&!a.filename.endsWith(musicMasterSuffix))
+  const audio=assets.filter(a=>['Source','Music'].includes(a.media_role)&&a.mime.startsWith('audio/')&&['BackedUp','Deleting'].includes(a.backup_state))
+  const sources=audio.filter(a=>!a.filename.endsWith(musicMasterSuffix))
   const candidate=state.draft?.assetId,approved=state.approved.some(mix=>mix.assetId===candidate)
+  const byId=new Map(audio.map(a=>[a.id,a]))
+  const discarded=audio.filter(a=>a.filename.endsWith(musicMasterSuffix)&&a.id!==candidate&&!state.approved.some(mix=>mix.assetId===a.id))
   const player=(id,label)=>mediaUrl(id)?`<audio controls preload="none" aria-label="${escape(label)}" src="${escape(mediaUrl(id))}"></audio>`:''
   return `<section id="musicStudio" aria-labelledby="musicHeading">
     <div class="section-title"><div><h2 id="musicHeading">Music Studio</h2><p>Generate or import audio for ${escape(artist.data.Name)}.</p></div></div>
@@ -34,7 +46,7 @@ export function musicStudio(artist,assets,mediaUrl,productionUrl,stableAudio){
         <div id="musicSources">${sources.map(a=>sourceRow(a,tracks.get(a.id))).join('')}</div>
         <audio id="musicSourcePlayer" controls preload="none" aria-label="Source preview" hidden></audio>
         <details id="musicLibrary" class="music-provider" open><summary>Shared audio library</summary>
-          <p class="music-source-note">Import older downloads from <a href="https://stableaudio.com/" target="_blank" rel="noopener noreferrer">Stable Audio ↗</a> to use them across Night Dial.</p>
+          <p class="music-source-note">Import downloads from <a href="https://stableaudio.com/" target="_blank" rel="noopener noreferrer">Stable Audio ↗</a> to use them across Night Dial.</p>
           <div id="musicLibraryItems" class="music-library-items"></div>
           <div class="actions">${action('Refresh library','library-refresh','small')}<button type="button" data-music="library-more" class="small" hidden>Load more</button></div>
           <output id="musicLibraryStatus" class="message" role="status"></output>
@@ -56,14 +68,15 @@ export function musicStudio(artist,assets,mediaUrl,productionUrl,stableAudio){
     <output id="musicStatus" class="message music-status" role="status" aria-live="polite"></output>
     <section id="musicReview" class="panel music-review" ${candidate&&!approved?'':'hidden'}><h3>Review one-hour mix</h3>
       <p>${escape(recipe?.title||'')} · ${recipe?.bpm??''} BPM · 60:00</p>${player(candidate,'One-hour mix awaiting approval')}
-      <div class="actions">${action('Approve mix','approve','primary')}</div>
+      <div class="actions">${action('Approve mix','approve','primary')}${deleteAudioButton(byId.get(candidate))}</div>
     </section>
     ${state.approved.length?`<section class="panel music-review"><div class="row"><h3>Approved soundtracks</h3><a class="button small" href="${escape(productionUrl)}">Open Production</a></div>
-      ${state.approved.map(mix=>`<div class="music-master"><p><strong>${escape(mix.recipe.title)}</strong> · ${mix.recipe.bpm} BPM · 60:00</p>${player(mix.assetId,mix.recipe.title)}</div>`).join('')}</section>`:''}
+      ${state.approved.map(mix=>`<div class="music-master"><div class="row"><p><strong>${escape(mix.recipe.title)}</strong> · ${mix.recipe.bpm} BPM · 60:00</p>${deleteAudioButton(byId.get(mix.assetId))}</div>${player(mix.assetId,mix.recipe.title)}</div>`).join('')}</section>`:''}
+    ${discarded.length?`<section class="panel music-review"><h3>Unused mix renders</h3>${discarded.map(a=>`<div class="music-library-row"><span>${escape(a.filename)}</span>${deleteAudioButton(a)}</div>`).join('')}</section>`:''}
   </section>`
 }
 
-export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onBusy,onSaved,refresh,stableAudio}){
+export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onBusy,onSaved,refresh,stableAudio,isDirty=()=>false}){
   const get=id=>root.querySelector(`#${id}`)
   const status=get('musicStatus'),sources=get('musicSources'),loopPlayer=get('musicLoopPlayer'),sourcePlayer=get('musicSourcePlayer')
   const library=get('musicLibrary')
@@ -74,9 +87,9 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
   const beforeLeaving=event=>{if(busy){event.preventDefault();event.returnValue=''}}
   window.addEventListener('beforeunload',beforeLeaving)
   const timing=()=>({bpm:get('musicBpm').valueAsNumber,start:get('musicIn').valueAsNumber,bars:get('musicBars').valueAsNumber})
-  const recipe=()=>readMusicRecipe({title:get('musicTitle').value,...timing(),tracks:[...sources.querySelectorAll('input[name=source]:checked')].map(input=>({id:input.value,db:input.closest('.music-source').querySelector('[data-level]').valueAsNumber}))})
+  const recipe=(allowEmpty=false)=>readMusicRecipe({title:get('musicTitle').value,...timing(),tracks:[...sources.querySelectorAll('input[name=source]:checked')].map(input=>({id:input.value,db:input.closest('.music-source').querySelector('[data-level]').valueAsNumber}))},allowEmpty)
   const state=()=>musicState(record.data)
-  const draftMatches=()=>{try{return JSON.stringify(recipe())===JSON.stringify(state().draft?.recipe)}catch{return false}}
+  const draftMatches=()=>{try{return JSON.stringify(recipe(true))===JSON.stringify(state().draft?.recipe)}catch{return false}}
   function resetPreview(){
     loopPlayer.pause();loopPlayer.removeAttribute('src');loopPlayer.hidden=true
     if(previewUrl)URL.revokeObjectURL(previewUrl)
@@ -87,7 +100,9 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
     get('musicOut').textContent=Number.isFinite(end)&&end>=0?clock(end):'—'
     for(const input of sources.querySelectorAll('input[name=source]'))input.closest('.music-source').querySelector('[data-level]').disabled=busy||!input.checked
     const unchanged=draftMatches(),candidate=state().draft?.assetId
-    get('musicReview').hidden=!unchanged||!candidate||state().approved.some(mix=>mix.assetId===candidate)||!mediaUrl(candidate)
+    get('musicReview').hidden=!unchanged||!candidate||state().approved.some(mix=>mix.assetId===candidate)
+    const approve=root.querySelector('[data-music=approve]')
+    if(approve)approve.disabled=busy||!mediaUrl(candidate)
     root.querySelector('[data-music=build]').disabled=busy||(unchanged&&!!candidate&&!!mediaUrl(candidate))
     root.querySelector('[data-music=save]').disabled=busy||unchanged
     const generate=root.querySelector('[data-music=stable-generate]')
@@ -124,7 +139,7 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
   function paintLibrary(){
     get('musicLibraryItems').innerHTML=libraryItems.length?libraryItems.map(a=>`<div class="music-library-row"><div><strong>${escape(a.filename)}</strong><small>${escape(a.artist_name||'Night Dial')}</small></div><div class="actions">
       ${a.url?`<button type="button" class="small" data-audition="${escape(a.id)}">Listen</button>`:''}
-      ${a.in_studio?'<small>In this studio</small>':`<button type="button" class="small" data-library-use="${escape(a.id)}">Add to this artist</button>`}
+      ${a.backup_state==='Deleting'?'<small>Deletion pending</small>':a.in_studio?'<small>In this studio</small>':`<button type="button" class="small" data-library-use="${escape(a.id)}">Add to this artist</button>`}${deleteAudioButton(a)}
       </div></div>`).join(''):'<p class="music-source-note">Upload audio to start this library.</p>'
     library.querySelector('[data-music=library-more]').hidden=libraryNext===null
   }
@@ -181,6 +196,19 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
   root.addEventListener('click',async event=>{
     const button=event.target.closest('button'),task=button?.dataset.music
     if(!button||busy)return
+    if(button.dataset.deleteAudio){
+      const {deleteAudio,audioArtist,audioName,audioMode}=button.dataset,unlink=audioMode==='unlink'
+      const message=unlink?`Remove “${audioName}” from this artist? The shared backup will stay in the library.`:
+        `Permanently delete “${audioName}” from Supabase and remove its links across Night Dial?`
+      if(!confirm(message+(isDirty()?' Unsaved Music Studio edits will be cleared.':'')))return
+      setBusy(true);sourcePlayer.pause();resetPreview();tell('Removing audio…')
+      try{
+        await api(`/${audioArtist||artist.id}/assets/${deleteAudio}/delete-audio`,{confirm:unlink?'UNLINK_AUDIO':'DELETE_AUDIO'})
+        if(!abort.signal.aborted)await refresh(unlink?'Audio link removed from this artist.':'Audio deleted from Supabase.')
+      }catch(error){tell(error.message)}
+      finally{if(!abort.signal.aborted)setBusy(false)}
+      return
+    }
     if(button.dataset.audition){
       const url=mediaUrl(button.dataset.audition)
       if(!url)return tell('This file is stored in parts. Select it and preview your loop to listen.')
@@ -221,7 +249,7 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
         if(library?.open)void loadLibrary()
         return
       }
-      const value=recipe()
+      const value=recipe(task==='save')
       if(task==='save'){await save(value);tell('Draft saved.');return}
       if(task==='preview'){
         sourcePlayer.pause();resetPreview()

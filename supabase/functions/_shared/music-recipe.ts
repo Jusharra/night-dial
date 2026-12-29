@@ -14,7 +14,7 @@ export type MusicRecipe = {
 export const loopSamples = (recipe: Pick<MusicRecipe, "bpm" | "bars">) =>
   Math.round(recipe.bars * 4 * 60 / recipe.bpm * musicRate);
 
-export function readMusicRecipe(input: unknown): MusicRecipe {
+export function readMusicRecipe(input: unknown, allowEmpty = false): MusicRecipe {
   const recipe = input as MusicRecipe;
   if (!recipe || typeof recipe.title !== "string" || !recipe.title.trim() || recipe.title.trim().length > 100) {
     throw new Error("Enter a mix title (up to 100 characters).");
@@ -24,7 +24,7 @@ export function readMusicRecipe(input: unknown): MusicRecipe {
       !Number.isInteger(bars) || bars < 1 || bars > 64 || loopSamples(recipe) > 180 * musicRate) {
     throw new Error("Choose 60–180 BPM, a valid start time, and 1–64 bars (up to three minutes per loop).");
   }
-  if (!Array.isArray(tracks) || !tracks.length || tracks.length > maxMusicTracks ||
+  if (!Array.isArray(tracks) || (!allowEmpty&&!tracks.length) || tracks.length > maxMusicTracks ||
       tracks.some(t => !t || typeof t.id !== "string" || !/^[0-9a-f-]{36}$/i.test(t.id) || !Number.isFinite(t.db) || t.db < -30 || t.db > 0) ||
       new Set(tracks.map(t => t.id)).size !== tracks.length) {
     throw new Error("Choose one track or up to eight stems, with levels from −30 to 0 dB.");

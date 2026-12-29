@@ -307,7 +307,7 @@ export function mountWorkspace(transport={}){
      screen.innerHTML=workspaceHeader()+content
      if($('musicStudio')){
        const aid=artistId(),root=$('musicStudio')
-       closeMusicStudio=mountMusicStudio(root,{artist:detail.artist,api,mediaUrl:imgUrl,stableAudio,
+       closeMusicStudio=mountMusicStudio(root,{artist:detail.artist,api,mediaUrl:imgUrl,stableAudio,isDirty:()=>dirty,
          loadAsset:(id,signal)=>loadBackedUpMedia(aid,id,signal),onDirty:value=>{dirty=value},onBusy:value=>{working=value},
          onSaved:record=>{
            if(!root.isConnected)return
