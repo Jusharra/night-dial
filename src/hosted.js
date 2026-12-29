@@ -41,7 +41,9 @@ if(!url||!key?.startsWith('sb_publishable_')){
    const role=match?'Movement clip':String(form.get('role')||'Source')
    const seconds=match?await duration(file):null
    if(match&&(seconds<7.75||seconds>8.25))throw Error('Choose an eight-second MP4. Generate the eight-second version in fal Agent before importing.')
-   const mime=file.type||({mp4:'video/mp4',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',wav:'audio/wav',mp3:'audio/mpeg'}[file.name.split('.').pop().toLowerCase()])
+   const extension=file.name.split('.').pop().toLowerCase()
+   const audioMime={wav:'audio/wav',mp3:'audio/mpeg'}[extension]
+   const mime=audioMime||file.type||({mp4:'video/mp4',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg'}[extension])
    const sha256=await digest(await file.arrayBuffer())
    const init=await call('/'+aid+'/upload/init',{filename:file.name,bytes:file.size,mime,role})
    const {error}=await client.storage.from(init.bucket).uploadToSignedUrl(init.key,init.token,file,{contentType:mime})

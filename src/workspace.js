@@ -3,6 +3,8 @@ import {mountRehearsalEdit} from './rehearsal-edit.js'
 import {rooms,moves,angles} from './shots.js'
 import {ink} from './resident-art.js'
 import {chicagoOutfits,chicagoRoom} from '../supabase/functions/_shared/wardrobe.ts'
+import {musicMasterSuffix,musicState} from '../supabase/functions/_shared/music-recipe.ts'
+import {musicStudio,mountMusicStudio} from './music-studio.js'
 
 export function mountWorkspace(transport={}){
  const $=id=>document.getElementById(id)
@@ -26,8 +28,10 @@ export function mountWorkspace(transport={}){
  let directory=null,detail=null,route=null,currentShot=null,readySelection=new Set(),editSelection=new Set(),filter='All stages',movementScene='all',productionScene='all',currentPlanId=null,motionModel='h3-max'
  let view='frame',stage=null,raf=0,dirty=false,working=false,loadSerial=0,toastTimer
  const roomOptions=rooms.map((r,i)=>[i,r[0]]),angleOptions=angles.map((x,i)=>[i,x]),moveOptions=moves.map((x,i)=>[i,x])
- const tabs=[['overview','Overview'],['creator','Artist Creator'],['movement','Movement Studio'],['production','Production'],['publishing','Schedule & Publishing'],['business','Licensing & Revenue']]
+ const tabs=[['overview','Overview'],['creator','Artist Creator'],['music','Music Studio'],['movement','Movement Studio'],['production','Production'],['publishing','Schedule & Publishing'],['business','Licensing & Revenue']]
  const hasCreator=()=>directory.hosted&&artistId()===1
+ const approvedMixes=()=>hasCreator()?musicState(detail.artist.data).approved:[]
+ let closeMusicStudio
  const chicagoOutfit=()=>chicagoOutfits.find(item=>item.id===detail.artist.data.ChicagoWardrobe)
  const shotRow=()=>detail?.shots.find(s=>s.shot_no===currentShot)
  const artistId=()=>Number(route?.aid)
@@ -75,7 +79,7 @@ export function mountWorkspace(transport={}){
  $('closeModal').onclick=()=>modal.close()
  modal.addEventListener('click',event=>{const el=event.target.closest('[data-action^="download:"]');if(el&&transport.download)transport.download(el.dataset.action.split(':')[1]).catch(err=>notify(err.message,true))})
  $('signOut').onclick=transport.signOut|| (async()=>{await fetch('/api/logout',{method:'POST',headers:{'X-Studio':'owner'}});location.replace('/admin/')})
- $('refresh').onclick=()=>{if(!dirty||confirm('Discard unsaved studio changes?')){dirty=false;load(true)}}
+ $('refresh').onclick=()=>{if(route?.tab==='music'&&working)return notify('Wait for the current music task to finish before refreshing.',true);if(!dirty||confirm('Discard unsaved studio changes?')){dirty=false;load(true)}}
  function parseRoute(){
    const p=location.hash.slice(1).split('/')
    return p[0]==='artist'&&Number(p[1])>0?{page:'artist',aid:Number(p[1]),tab:tabs.some(t=>t[0]===p[2])?p[2]:'overview'}:{page:['calendar','business','settings'].includes(p[0])?p[0]:'artists'}
@@ -114,7 +118,7 @@ export function mountWorkspace(transport={}){
  }
  function workspaceHeader(){
    const a=detail.artist,p=portrait(a,detail.assets),data=a.data
-   return '<div class="hero" style="--artist-ink:'+ink(a.id)+'">'+(p?image(p.id):'<div class="studio-record" aria-hidden="true"><span></span></div>')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.filter(([key])=>key!=='creator'||hasCreator()).map(([k,label])=>'<a '+(route.tab===k?'class="active" aria-current="page" ':'')+'href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
+   return '<div class="hero" style="--artist-ink:'+ink(a.id)+'">'+(p?image(p.id):'<div class="studio-record" aria-hidden="true"><span></span></div>')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.filter(([key])=>!['creator','music'].includes(key)||hasCreator()).map(([k,label])=>'<a '+(route.tab===k?'class="active" aria-current="page" ':'')+'href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
  }
  function creator(){
    const assets=detail.assets.filter(a=>a.backup_state==='BackedUp'&&imgUrl(a.id))
@@ -127,7 +131,7 @@ export function mountWorkspace(transport={}){
      '<div class="creator-signature"><span>Natural curls</span><span>Ivory headphones</span><span>Gold hoops</span><span>Burnt-orange jacket</span></div></section>'+
      '<form id="wardrobeForm" class="panel creator-wardrobe"><fieldset><legend>Chicago Warehouse wardrobe</legend><p id="wardrobeStatus">'+(approved?'Approved · '+e(approved.name):'Choose an outfit to review and approve.')+'</p><div class="wardrobe-grid">'+
      chicagoOutfits.map((item,index)=>'<label class="wardrobe-option"><span class="wardrobe-photo wardrobe-photo-'+index+'">'+(board?image(board.id,'',''):'')+'</span><span class="wardrobe-choice"><input type="radio" name="outfit" value="'+item.id+'" required '+(approved?.id===item.id?'checked':'')+'/><span><strong>'+e(item.name)+'</strong><span class="wardrobe-description">'+e(item.description)+'</span></span></span></label>').join('')+
-     '</div></fieldset><div class="actions"><button type="submit" class="primary" disabled>Approve outfit</button>'+aHref('Open Movement Studio',artistLink(artistId(),'movement'),'button')+'</div></form>'
+     '</div></fieldset><div class="actions"><button type="submit" class="primary" disabled>Approve outfit</button>'+aHref('Open Music Studio',artistLink(artistId(),'music'),'button')+'</div></form>'
  }
  function stat(label,big,sub){return '<div class="stat"><small>'+e(label)+'</small><strong>'+e(big)+'</strong><p>'+e(sub)+'</p></div>'}
  function overview(){
@@ -239,15 +243,18 @@ export function mountWorkspace(transport={}){
  function production(){
    const approved=detail.shots.filter(s=>approvedShot(s.shot_no)),choices=directory.hosted?detail.shots:approved,plan=currentPlan(),locked=plan&&planActive(plan.id)
    const audios=detail.assets.filter(a=>a.mime.startsWith('audio/')&&a.media_role==='Music')
-   const media=detail.assets.filter(a=>['Reference','Music','Voice','Set','Promo','Movement clip','Source'].includes(a.media_role))
+   const mixes=approvedMixes().filter(mix=>artistAsset(mix.assetId)?.backup_state==='BackedUp')
+   const media=detail.assets.filter(a=>['Reference','Music','Voice','Set','Promo','Movement clip','Source'].includes(a.media_role)&&
+     (!hasCreator()||a.media_role!=='Source'||!a.mime.startsWith('audio/')||mixes.some(mix=>mix.assetId===a.id)))
    const plans=records('Releases').filter(r=>r.data.Status==='Draft'&&r.data.PlanShots!==undefined)
    const lastTrain=audios.find(a=>a.filename==='Last-Train-60min.mp3')
-   const formValues=plan?.data||{},defaultAudio=lastTrain?.id||audios.find(a=>a.filename==='after-hours.mp3')?.id||audios[0]?.id||''
-   const audioOptions=audios.map(a=>[a.id,a===lastTrain?'Last Train · 1-hour session mix':a.filename])
+   const latest=mixes[0]
+   const formValues=plan?.data||{},defaultAudio=latest?.assetId||lastTrain?.id||audios.find(a=>a.filename==='after-hours.mp3')?.id||audios[0]?.id||''
+   const audioOptions=[...mixes.map(mix=>[mix.assetId,`${mix.recipe.title} · ${mix.recipe.bpm} BPM · 1 hour`]),...audios.map(a=>[a.id,a===lastTrain?'Last Train · 1-hour session mix':a.filename])]
    const planPicker=directory.hosted?group('Saved production plan',select('plan_id',[['','New plan'],...plans.map(r=>[r.id,r.data.Title+' · '+r.data.Seconds+'s'])],currentPlanId||'')):''
-   return '<div class="section-title"><div><h2>Create a release</h2><p>Choose and save separate movements for each preview, promo or official premiere.</p></div><div class="actions">'+button('Upload media','upload-general')+button('Generate music','gen-music','primary',directory.eleven?'':'disabled')+'</div></div>'+
+   return '<div class="section-title"><div><h2>Create a release</h2><p>Choose and save separate movements for each preview, promo or official premiere.</p></div><div class="actions">'+(hasCreator()?aHref('Music Studio',artistLink(artistId(),'music')):button('Upload media','upload-general')+button('Generate music','gen-music','primary',directory.eleven?'':'disabled'))+'</div></div>'+
        '<div class="two"><div class="panel"><h3>Movement selections</h3><div class="actions" style="margin:12px 0">'+button('Select all approved','select-approved','small',locked?'disabled':'')+(directory.hosted?group('Scene',select('production_scene',sceneOptions,productionScene)):'')+'<small id="editCount">'+editSelection.size+' selected in edit order</small></div>'+(choices.length?'<div class="shot-grid">'+choices.map(s=>productionCard(s,locked)).join('')+'</div>':empty('Add movement shots to this artist in Movement Studio.'))+'</div>'+
-       '<form id="setForm" class="panel"><h3>Production plan</h3>'+planPicker+field('Release title','title',formValues.Title||(lastTrain?'Last Train':detail.artist.data.Show)||'New session','text',true)+group('Soundtrack',select('audio_id',[['','Choose music'],...audioOptions],plan?formValues.PlanAudio:defaultAudio))+group('Video format',select('seconds',[[16,'Preview · 16 seconds · vertical 9:16'],[120,'Promo · 2 minutes · landscape'],[3600,'Official premiere · 1 hour · landscape']],formValues.Seconds||16))+(directory.hosted?group('Assembly workflow',select('renderer',[['fal','Hosted fal renderer'],['ffmpeg','Astra / FFmpeg · this browser'],['manual','Manual / download edit plan']],formValues.PlanRenderer||'fal')):'')+'<p class="storage-notice" id="assemblyHelp">Save your selections while you prepare movements. Render once the selected takes are approved and the music is ready. Premiere masters are downloaded and uploaded to YouTube.</p><div class="actions">'+(directory.hosted?button('Save selections','save-plan','primary',locked?'disabled':'')+button('Test 16s edit · free','test-edit','small')+(plan?button('Download edit plan','download-plan','small'):''):'')+'<button type="submit" class="'+(directory.hosted?'':'primary')+'">Render selected clips</button></div>'+(locked?'<p class="message">This plan is rendering. Follow its job below.</p>':'')+'</form></div>'+
+       '<form id="setForm" class="panel"><h3>Production plan</h3>'+planPicker+field('Release title','title',formValues.Title||latest?.recipe.title||(lastTrain?'Last Train':detail.artist.data.Show)||'New session','text',true)+group('Soundtrack',select('audio_id',[['','Choose music'],...audioOptions],plan?formValues.PlanAudio:defaultAudio))+group('Video format',select('seconds',[[16,'Preview · 16 seconds · vertical 9:16'],[120,'Promo · 2 minutes · landscape'],[3600,'Official premiere · 1 hour · landscape']],formValues.Seconds||16))+(directory.hosted?group('Assembly workflow',select('renderer',[['fal','Hosted fal renderer'],['ffmpeg','Astra / FFmpeg · this browser'],['manual','Manual / download edit plan']],formValues.PlanRenderer||'fal')):'')+'<p class="storage-notice" id="assemblyHelp">Save your selections while you prepare movements. Render once the selected takes are approved and the music is ready. Premiere masters are downloaded and uploaded to YouTube.</p><div class="actions">'+(directory.hosted?button('Save selections','save-plan','primary',locked?'disabled':'')+button('Test 16s edit · free','test-edit','small')+(plan?button('Download edit plan','download-plan','small'):''):'')+'<button type="submit" class="'+(directory.hosted?'':'primary')+'">Render selected clips</button></div>'+(locked?'<p class="message">This plan is rendering. Follow its job below.</p>':'')+'</form></div>'+
        '<div class="section-title"><div><h2>Releases & promos</h2><p>Review and approve media before distribution.</p></div>'+button('+ Release','record:Releases:0')+'</div>'+releaseCards(records('Releases'))+
        '<div class="section-title"><h2>Production jobs</h2></div>'+jobsList(detail.jobs.filter(j=>!['Movement','Scene frame','Broadcast'].includes(j.action)))+
        '<div class="section-title"><h2>Artist media</h2><div class="actions">'+button('Generate voice','gen-voice','small',directory.eleven?'':'disabled')+button('Upload media','upload-general','small')+'</div></div>'+assetRows(media)
@@ -287,11 +294,19 @@ export function mountWorkspace(transport={}){
  }
  function paint(){
    stopStage()
+   closeMusicStudio?.();closeMusicStudio=null
    for(const el of document.querySelectorAll('[data-nav]'))el.classList.toggle('active',el.dataset.nav===(route.page==='artist'?'artists':route.page))
    $('breadcrumb').innerHTML=route.page==='artist'?'<a href="#artists">Artists</a> / '+e(name(detail.artist)):'Night Dial / '+e(route.page[0].toUpperCase()+route.page.slice(1))
    if(route.page==='artist'){
-     const content=route.tab==='creator'&&hasCreator()?creator():route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
+     const content=route.tab==='music'&&hasCreator()?musicStudio(detail.artist,detail.assets,imgUrl,artistLink(artistId(),'production')):route.tab==='creator'&&hasCreator()?creator():route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
      screen.innerHTML=workspaceHeader()+content
+     if($('musicStudio')){
+       const aid=artistId(),root=$('musicStudio')
+       closeMusicStudio=mountMusicStudio(root,{artist:detail.artist,api,mediaUrl:imgUrl,
+         loadAsset:(id,signal)=>loadBackedUpMedia(aid,id,signal),onDirty:value=>{dirty=value},onBusy:value=>{working=value},
+         onSaved:record=>{if(root.isConnected)detail.artist=record},
+         refresh:async message=>{dirty=false;await load(false);notify(message)}})
+     }
      const wardrobeForm=$('wardrobeForm')
      if(wardrobeForm){
        const submit=wardrobeForm.querySelector('[type=submit]')
@@ -367,13 +382,14 @@ export function mountWorkspace(transport={}){
    if(kind==='Artists'&&r){
      let assets=detail?.assets||directory.assets.filter(a=>a.artist_id===r.id)
      body+=group('Reference portrait',select('PortraitAsset',[['','Use artist reference'],...assets.filter(a=>a.mime.startsWith('image/')).map(a=>[a.id,a.filename])],d.PortraitAsset||portrait(r,assets)?.id))
-     body+=group('Rehearsal soundtrack',select('RehearsalAudio',[['','Default / silent'],...assets.filter(a=>a.media_role==='Music').map(a=>[a.id,a.filename])],d.RehearsalAudio))
+     const mixes=musicState(d).approved.filter(mix=>assets.some(a=>a.id===mix.assetId&&a.backup_state==='BackedUp'))
+     body+=group('Rehearsal soundtrack',select('RehearsalAudio',[['','Default / silent'],...mixes.map(mix=>[mix.assetId,mix.recipe.title]),...assets.filter(a=>a.media_role==='Music').map(a=>[a.id,a.filename])],d.RehearsalAudio))
    }
    if(kind==='Releases'&&detail){
      if(d.WebsitePublished==='true')body+='<p class="storage-notice">Saving changes removes the release from the website. Publish the updated version when approved.</p>'
      const links=detail.release_assets.filter(l=>l.release_id===id)
      for(const [label,key,purpose,prefix] of [['Video','Video','video','video/'],['Soundtrack','Audio','audio','audio/']]){
-       const opts=detail.assets.filter(a=>a.mime.startsWith(prefix)).map(a=>[a.id,a.filename])
+       const opts=detail.assets.filter(a=>a.mime.startsWith(prefix)&&(!a.filename.endsWith(musicMasterSuffix)||approvedMixes().some(mix=>mix.assetId===a.id))).map(a=>[a.id,a.filename])
        body+=group(label,select(key,[['','Choose…'],...opts],links.find(a=>a.purpose===purpose)?.asset_id||d[key]))
      }
    }
@@ -402,6 +418,19 @@ export function mountWorkspace(transport={}){
    const manifest={artist:name(detail.artist),title:plan.data.Title,seconds,orientation:plan.data.Orientation,bpm:plan.data.BPM,audio:audio?.filename||null,shots,camera_cut_seconds:cut,output:'MP4 with soundtrack; use the selected order and repeat until the target duration.'}
    const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download=(plan.data.Title||'night-dial').replace(/[^\w.-]+/g,'-')+'-edit-plan.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
  }
+ async function loadBackedUpMedia(aid,id,signal){
+   const {urls,bytes}=await api('/'+aid+'/assets/'+id+'/parts')
+   if(bytes>150_000_000)throw Error('This source exceeds the browser render limit of 150 MB. Choose a smaller file.')
+   const file=new Uint8Array(bytes);let offset=0
+   for(const url of urls){
+     const response=await fetch(url,{signal})
+     if(!response.ok)throw Error('A backed-up source could not be opened. Try again.')
+     const part=new Uint8Array(await response.arrayBuffer())
+     file.set(part,offset);offset+=part.length
+   }
+   if(offset!==bytes)throw Error('A backed-up source was incomplete.')
+   return file
+ }
  function browserRender(plan){
    const aid=artistId(),seconds=Number(plan.data.Seconds),audio=plan.data.PlanAudio
    const ids=JSON.parse(plan.data.PlanShots||'[]')
@@ -410,19 +439,7 @@ export function mountWorkspace(transport={}){
    const filename=(plan.data.Title.replace(/[^\w.-]+/g,'-')||'night-dial')+'-'+seconds+'s.mp4'
    const abort=new AbortController(),message=$('modalMessage'),submit=$('modalSubmit')
    let renderer,rendered=false
-   async function loadMedia(id){
-     const {urls,bytes}=await api('/'+aid+'/assets/'+id+'/parts')
-     if(bytes>150_000_000)throw Error('This source exceeds the browser render limit of 150 MB. Choose a smaller file.')
-     const file=new Uint8Array(bytes);let offset=0
-     for(const url of urls){
-       const response=await fetch(url,{signal:abort.signal})
-       if(!response.ok)throw Error('A backed-up source could not be opened. Try again.')
-       const part=new Uint8Array(await response.arrayBuffer())
-       file.set(part,offset);offset+=part.length
-     }
-     if(offset!==bytes)throw Error('A backed-up source was incomplete.')
-     return file
-   }
+   const loadMedia=id=>loadBackedUpMedia(aid,id,abort.signal)
    modalForm('Render '+plan.data.Title,'<p>FFmpeg assembles your approved movements in the saved order and adds your soundtrack. Keep this tab open until you save the MP4. This render uses no fal or OpenAI credits.</p><p>Upload the saved MP4 to YouTube, then add its link to this release.</p>','Start rendering',async()=>{})
    modal.addEventListener('close',()=>{abort.abort();renderer?.close()},{once:true})
    $('modalForm').onsubmit=async event=>{
@@ -531,7 +548,7 @@ export function mountWorkspace(transport={}){
    bundle.onclick=async()=>{const fd=new FormData(form);try{await navigator.clipboard.writeText(keys.map(([key,label])=>label+'\n'+String(fd.get(key)||'')).join('\n\n'));$('modalMessage').textContent='Launch copy copied.'}catch{$('modalMessage').textContent='Select the text and copy it manually.'}}
  }
  function newShot(){
-   const d={label:'New movement',room:0,angle:0,move:5,bpm:120,location:rooms[0][0],action:'',extra:''}
+   const d={label:'New movement',room:0,angle:0,move:5,bpm:approvedMixes()[0]?.recipe.bpm??120,location:rooms[0][0],action:'',extra:''}
    const pic=portrait(detail.artist,detail.assets)
    const options=detail.assets.filter(a=>a.mime.startsWith('image/')&&a.backup_state==='BackedUp').map(a=>[a.id,a.filename])
    modalForm('New movement',directionForm(d)+(directory.hosted?'<p>The matching scene opening frame is selected if available. Generate or upload a frame for a new scene.</p>':group('Opening frame',select('frame_asset_id',[['','Attach later'],...options],pic?.id))),'Create shot',async fd=>{
@@ -699,11 +716,12 @@ export function mountWorkspace(transport={}){
    else if(n.name==='audio_id'||n.name==='seconds'){dirty=true;updateSelections()}
  })
  window.addEventListener('hashchange',()=>{
+   if(route?.tab==='music'&&working){notify('Wait for the current music task to finish before leaving.',true);history.replaceState(null,'',artistLink(route.aid,route.tab));return}
    if(dirty&&!confirm('Discard unsaved studio changes?')){history.replaceState(null,'',artistLink(route.aid,route.tab));return}
    dirty=false;load(true)
  })
  setInterval(async()=>{
-   if(working||dirty||modal.open||route?.page!=='artist'||!detail)return
+   if(working||dirty||modal.open||route?.page!=='artist'||route?.tab==='music'||!detail)return
    try{
      const next=await api('/'+route.aid)
      const prev=JSON.stringify([detail.shots.map(s=>[s.shot_no,s.state,s.video_asset_id,s.issue]),detail.jobs.map(j=>[j.id,j.state,j.result_asset_id])])

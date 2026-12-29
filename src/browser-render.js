@@ -3,12 +3,17 @@ import {FFmpeg} from '@ffmpeg/ffmpeg'
 const output='release.mp4'
 const chunkSize=4*1024*1024
 
-async function probe(ffmpeg,input,entries){
+export async function probe(ffmpeg,input,entries){
   const code=await ffmpeg.ffprobe(['-v','error','-show_entries',entries,'-of','json',input,'-o','probe.json'])
   if(code)throw Error('FFmpeg could not read the media duration or format.')
   const info=JSON.parse(await ffmpeg.readFile('probe.json','utf8'))
   await ffmpeg.deleteFile('probe.json')
   return info
+}
+
+export function loadBrowserFFmpeg(ffmpeg){
+  const folder=new URL('/ffmpeg/',location.href)
+  return ffmpeg.load({coreURL:new URL('ffmpeg-core.js',folder).href,wasmURL:new URL('ffmpeg-core.wasm',folder).href})
 }
 
 export async function assembleRelease(ffmpeg,{seconds,clips,loadAudio,loadClip,progress}){
@@ -56,10 +61,9 @@ export async function assembleRelease(ffmpeg,{seconds,clips,loadAudio,loadClip,p
 
 export function createRenderer(){
   const ffmpeg=new FFmpeg()
-  const folder=new URL('/ffmpeg/',location.href)
   return {
     async render(plan){
-      await ffmpeg.load({coreURL:new URL('ffmpeg-core.js',folder).href,wasmURL:new URL('ffmpeg-core.wasm',folder).href})
+      await loadBrowserFFmpeg(ffmpeg)
       return assembleRelease(ffmpeg,plan)
     },
     async save(filename){

@@ -1,0 +1,166 @@
+import {loopSamples,musicMasterSuffix,musicRate,musicState,readMusicRecipe} from '../supabase/functions/_shared/music-recipe.ts'
+
+const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const clock=seconds=>{const centiseconds=Math.round(seconds*100);return `${Math.floor(centiseconds/6000)}:${((centiseconds%6000)/100).toFixed(2).padStart(5,'0')}`}
+const action=(label,name,style='')=>`<button type="button" data-music="${name}" class="${style}">${label}</button>`
+
+function sourceRow(asset,track){
+  const label=escape(asset.filename),id=escape(asset.id)
+  return `<div class="music-source"><label><input type="checkbox" name="source" value="${id}" ${track?'checked':''}/> <span>${label}</span></label>
+  <label class="music-level"><span>Level (dB)</span><input type="number" data-level="${id}" min="-30" max="0" step="1" value="${track?.db??0}" aria-label="Level for ${label}" ${track?'':'disabled'}/></label>
+  <button type="button" data-audition="${id}" class="small">Listen</button></div>`
+}
+
+export function musicStudio(artist,assets,mediaUrl,productionUrl){
+  const state=musicState(artist.data),recipe=state.draft?.recipe,tracks=new Map(recipe?.tracks.map(track=>[track.id,track]))
+  const sources=assets.filter(a=>['Source','Music'].includes(a.media_role)&&a.mime.startsWith('audio/')&&a.backup_state==='BackedUp'&&!a.filename.endsWith(musicMasterSuffix))
+  const candidate=state.draft?.assetId,approved=state.approved.some(mix=>mix.assetId===candidate)
+  const player=(id,label)=>mediaUrl(id)?`<audio controls preload="none" aria-label="${escape(label)}" src="${escape(mediaUrl(id))}"></audio>`:''
+  return `<section id="musicStudio" aria-labelledby="musicHeading">
+    <div class="section-title"><div><h2 id="musicHeading">Music Studio</h2><p>Import a Stable Audio mix or aligned stems for ${escape(artist.data.Name)}.</p></div></div>
+    <div class="two music-workbench">
+      <section class="panel"><h3>Audio sources</h3>
+        <label>Import WAV or MP3<input id="musicFiles" type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" multiple/></label>
+        <div class="actions">${action('Upload audio','import','small')}<small>48 MB per file</small></div>
+        <p class="music-source-note">Select one mix or up to eight stems with a common start.</p>
+        <div id="musicSources">${sources.map(a=>sourceRow(a,tracks.get(a.id))).join('')}</div>
+        <audio id="musicSourcePlayer" controls preload="none" aria-label="Source preview" hidden></audio>
+      </section>
+      <section class="panel"><h3>Loop and mix</h3>
+        <label>Mix title<input id="musicTitle" value="${escape(recipe?.title||'')}" maxlength="100" required/></label>
+        <div class="music-timing">
+          <label>BPM<input id="musicBpm" type="number" min="60" max="180" step="1" value="${recipe?.bpm??120}" required/></label>
+          <label>Loop in (sec)<input id="musicIn" type="number" min="0" max="3600" step="0.001" value="${recipe?.start??0}" required/></label>
+          <label>Bars in 4/4<input id="musicBars" type="number" min="1" max="64" step="1" value="${recipe?.bars??8}" required/></label>
+        </div>
+        <p>Loop out <output id="musicOut"></output></p>
+        <div class="actions music-actions">${action('Save draft','save','small')}${action('Preview loop','preview','small')}${action('Build 1-hour mix','build','primary')}</div>
+        <audio id="musicLoopPlayer" controls loop preload="none" aria-label="Loop preview" hidden></audio>
+        <p class="storage-notice">Keep this tab open while the mix builds and backs up.</p>
+      </section>
+    </div>
+    <output id="musicStatus" class="message music-status" role="status" aria-live="polite"></output>
+    <section id="musicReview" class="panel music-review" ${candidate&&!approved?'':'hidden'}><h3>Review one-hour mix</h3>
+      <p>${escape(recipe?.title||'')} · ${recipe?.bpm??''} BPM · 60:00</p>${player(candidate,'One-hour mix awaiting approval')}
+      <div class="actions">${action('Approve mix','approve','primary')}</div>
+    </section>
+    ${state.approved.length?`<section class="panel music-review"><div class="row"><h3>Approved soundtracks</h3><a class="button small" href="${escape(productionUrl)}">Open Production</a></div>
+      ${state.approved.map(mix=>`<div class="music-master"><p><strong>${escape(mix.recipe.title)}</strong> · ${mix.recipe.bpm} BPM · 60:00</p>${player(mix.assetId,mix.recipe.title)}</div>`).join('')}</section>`:''}
+  </section>`
+}
+
+export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onBusy,onSaved,refresh}){
+  const get=id=>root.querySelector(`#${id}`)
+  const status=get('musicStatus'),sources=get('musicSources'),loopPlayer=get('musicLoopPlayer'),sourcePlayer=get('musicSourcePlayer')
+  const abort=new AbortController()
+  let record=artist,busy=false,renderer=null,previewUrl='',prepared=null
+  const tell=text=>{if(!abort.signal.aborted)status.textContent=text}
+  const beforeLeaving=event=>{if(busy){event.preventDefault();event.returnValue=''}}
+  window.addEventListener('beforeunload',beforeLeaving)
+  const timing=()=>({bpm:get('musicBpm').valueAsNumber,start:get('musicIn').valueAsNumber,bars:get('musicBars').valueAsNumber})
+  const recipe=()=>readMusicRecipe({title:get('musicTitle').value,...timing(),tracks:[...sources.querySelectorAll('input[name=source]:checked')].map(input=>({id:input.value,db:input.closest('.music-source').querySelector('[data-level]').valueAsNumber}))})
+  const state=()=>musicState(record.data)
+  const draftMatches=()=>{try{return JSON.stringify(recipe())===JSON.stringify(state().draft?.recipe)}catch{return false}}
+  function resetPreview(){
+    loopPlayer.pause();loopPlayer.removeAttribute('src');loopPlayer.hidden=true
+    if(previewUrl)URL.revokeObjectURL(previewUrl)
+    previewUrl=''
+  }
+  function sync(){
+    const {bpm,start,bars}=timing(),end=start+loopSamples({bpm,bars})/musicRate
+    get('musicOut').textContent=Number.isFinite(end)&&end>=0?clock(end):'—'
+    for(const input of sources.querySelectorAll('input[name=source]'))input.closest('.music-source').querySelector('[data-level]').disabled=busy||!input.checked
+    const unchanged=draftMatches(),candidate=state().draft?.assetId
+    get('musicReview').hidden=!unchanged||!candidate||state().approved.some(mix=>mix.assetId===candidate)||!mediaUrl(candidate)
+    root.querySelector('[data-music=build]').disabled=busy||(unchanged&&!!candidate&&!!mediaUrl(candidate))
+    root.querySelector('[data-music=save]').disabled=busy||unchanged
+  }
+  function setBusy(value){
+    busy=value;onBusy(value)
+    for(const el of root.querySelectorAll('input,button'))el.disabled=value
+    sync()
+  }
+  async function save(value){
+    record=await api(`/${artist.id}/music`,{action:'save',rev:record.rev,recipe:value})
+    onSaved(record);onDirty(false)
+  }
+  async function make(value,forMaster){
+    tell('Loading audio editor…')
+    const {createMusicRenderer}=await import('./music-render.js')
+    if(abort.signal.aborted)return null
+    renderer=createMusicRenderer()
+    try{
+      await renderer.prepare(value,id=>loadAsset(id,abort.signal),tell)
+      if(forMaster){tell('Encoding the one-hour soundtrack…');return await renderer.master()}
+      return await renderer.preview()
+    }finally{renderer?.close();renderer=null}
+  }
+  const upload=file=>{
+    const body=new FormData();body.set('file',file);body.set('role','Source')
+    return api(`/${artist.id}/upload`,body)
+  }
+  root.addEventListener('input',event=>{
+    if(event.target===get('musicFiles'))return
+    onDirty(!draftMatches());prepared=null;resetPreview();sync()
+  })
+  root.addEventListener('click',async event=>{
+    const button=event.target.closest('button'),task=button?.dataset.music
+    if(!button||busy)return
+    if(button.dataset.audition){
+      const url=mediaUrl(button.dataset.audition)
+      if(!url)return tell('This file is stored in parts. Select it and preview your loop to listen.')
+      loopPlayer.pause();sourcePlayer.src=url;sourcePlayer.hidden=false;sourcePlayer.play().catch(()=>{});return
+    }
+    if(!task)return
+    setBusy(true)
+    try{
+      if(task==='import'){
+        const picker=get('musicFiles'),files=[...picker.files]
+        if(!files.length)throw Error('Choose WAV or MP3 audio to upload.')
+        if(files.some(f=>!/^.+\.(wav|mp3)$/i.test(f.name)||f.size<1||f.size>48_000_000))throw Error('Choose WAV or MP3 files up to 48 MB each.')
+        picker.value=''
+        let count=0
+        for(const file of files){
+          if(abort.signal.aborted)return
+          tell(`Backing up ${file.name}…`)
+          try{const asset=await upload(file);sources.insertAdjacentHTML('afterbegin',sourceRow(asset));count++}
+          catch(error){throw Error(`${count?`${count} backed up. `:''}${file.name}: ${error.message}`)}
+        }
+        tell(`${count} ${count===1?'source':'sources'} backed up.`)
+        return
+      }
+      const value=recipe()
+      if(task==='save'){await save(value);tell('Draft saved.');return}
+      if(task==='preview'){
+        sourcePlayer.pause();resetPreview()
+        const file=await make(value,false)
+        if(!file||abort.signal.aborted)return
+        previewUrl=URL.createObjectURL(new Blob([file],{type:'audio/wav'}))
+        loopPlayer.src=previewUrl;loopPlayer.hidden=false;loopPlayer.play().catch(()=>{})
+        tell('Loop ready to audition.');return
+      }
+      if(task==='build'){
+        await save(value)
+        if(!prepared?.file){
+          const data=await make(value,true)
+          if(!data||abort.signal.aborted)return
+          const title=value.title.replace(/[^\w.-]+/g,'-').slice(0,70)
+          prepared={file:new File([data],`${title||'mix'}${musicMasterSuffix}`,{type:'audio/mpeg'})}
+        }
+        tell('Backing up the one-hour mix…')
+        prepared.asset??=await upload(prepared.file)
+        record=await api(`/${artist.id}/music`,{action:'attach',rev:record.rev,asset_id:prepared.asset.id})
+        onSaved(record)
+        if(!abort.signal.aborted)await refresh('One-hour mix ready for your review.')
+      }
+      if(task==='approve'&&draftMatches()){
+        record=await api(`/${artist.id}/music`,{action:'approve',rev:record.rev,asset_id:state().draft.assetId,confirm:'APPROVE_MIX'})
+        onSaved(record)
+        if(!abort.signal.aborted)await refresh('Soundtrack approved and available in Production.')
+      }
+    }catch(error){tell(error instanceof Error?error.message:String(error))}
+    finally{if(!abort.signal.aborted)setBusy(false)}
+  })
+  sync()
+  return ()=>{window.removeEventListener('beforeunload',beforeLeaving);abort.abort();renderer?.close();renderer=null;resetPreview();onBusy(false)}
+}

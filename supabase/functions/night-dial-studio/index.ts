@@ -1,6 +1,7 @@
 import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal,publicReleaseKind,youtubeId} from "../_shared/studio.ts";
 import {cleanCopy,generateCopy} from "../_shared/launch-copy.ts";
 import {chicagoOutfits,chicagoRoom} from "../_shared/wardrobe.ts";
+import {isHourMaster,musicMasterSuffix,musicState,readMusicRecipe} from "../_shared/music-recipe.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
 const ANGLES=["Front wide","Side portrait","Mixer detail"];
 const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold one headphone cup against the ear and nod","Slide the channel fader smoothly","Greet the room with a relaxed wave and return to the mixer","Tap a cue pad with one finger, then lift the hand","Sway gently and nod to the beat"];
@@ -106,7 +107,7 @@ async function saveRecord(x:any){
  delete data.WebsitePublished;delete data.WebsitePublishedAt;
  if(kind==="Releases")for(const key of ["YouTubeId","YouTubeUrl","PremiereAt","LaunchCopy","CopyModel","PlanShots","PlanAudio","PlanRenderer","PlanQueued","MasterReady"])delete data[key];
  if(kind==="Artists"){
-  delete data.ChicagoWardrobe;delete data.ChicagoWardrobeApprovedAt;
+  delete data.ChicagoWardrobe;delete data.ChicagoWardrobeApprovedAt;delete data.MusicStudio;
   if(!data.Name?.trim()||!data.Genre?.trim()||(id&&id!==aid))throw new ApiError(400,"Artist name and musical style are required.");
   for(const [field,prefix] of [["PortraitAsset","image/"],["RehearsalAudio","audio/"]])if(data[field]&&id)byMime(await asset(aid,data[field]),prefix);
  }else if(aid){await workspace(aid);data.Artist=String(aid);}else if(!["Contacts","Income"].includes(kind))throw new ApiError(400,"Choose an artist.");
@@ -141,6 +142,48 @@ async function approveWardrobe(aid:number,x:any){
  const updated=checked(await db.from("studio_records").update({data:{...record.data,ChicagoWardrobe:outfit.id,ChicagoWardrobeApprovedAt:now()}}).eq("id",aid).eq("kind","Artists").eq("rev",rev).select().maybeSingle());
  if(!updated)throw new ApiError(409,"The artist changed. Refresh and review your outfit again.");
  return updated;
+}
+async function musicMaster(aid:number,id:string){
+ const a=byMime(await asset(aid,id),"audio/");
+ if(a.media_role!=="Source"||a.mime!=="audio/mpeg"||!a.filename.endsWith(musicMasterSuffix))throw new ApiError(400,"Choose a Music Studio master.");
+ const response=await fetch(await mediaUrl(a,60),{headers:{Range:"bytes=0-287"},signal:AbortSignal.timeout(10000)});
+ if(!response.ok||!response.body)throw new ApiError(409,"The backed-up mix could not be read.");
+ const reader=response.body.getReader(),header=new Uint8Array(52);let received=0;
+ try{
+  while(received<header.length){
+   const {value,done}=await reader.read();if(done)break;
+   const part=value.subarray(0,header.length-received);header.set(part,received);received+=part.length;
+  }
+ }finally{await reader.cancel().catch(()=>{});}
+ if(received!==header.length||!isHourMaster(header,Number(a.bytes)))throw new ApiError(422,"The uploaded mix did not verify as a one-hour Music Studio master.");
+ return a;
+}
+async function editMusicStudio(aid:number,x:any){
+ await workspace(aid);
+ const record=await artist(aid),rev=int(x.rev);
+ if(record.rev!==rev)throw new ApiError(409,"The artist workspace changed. Refresh before saving your mix.");
+ const state=musicState(record.data);
+ if(x.action==="save"){
+  let recipe;try{recipe=readMusicRecipe(x.recipe);}catch(e){throw new ApiError(400,(e as Error).message);}
+  await Promise.all(recipe.tracks.map(async ({id})=>{
+   const source=byMime(await asset(aid,id),"audio/");
+   if(source.backup_state!=="BackedUp"||!source.storage_parts?.length)throw new ApiError(409,"Back up each audio source before using it.");
+  }));
+  if(JSON.stringify(state.draft?.recipe)===JSON.stringify(recipe))return record;
+  state.draft={recipe};
+ }else if(x.action==="attach"&&state.draft){
+  if(state.draft.assetId===x.asset_id)return record;
+  const master=await musicMaster(aid,x.asset_id);
+  state.draft={...state.draft,assetId:master.id};
+ }else if(x.action==="approve"&&x.confirm==="APPROVE_MIX"&&state.draft?.assetId===x.asset_id&&x.asset_id){
+  if(state.approved.some(mix=>mix.assetId===x.asset_id))return record;
+  await musicMaster(aid,x.asset_id);
+  state.approved.unshift({assetId:x.asset_id,recipe:state.draft.recipe,approvedAt:now()});
+ }else throw new ApiError(409,"Build and review the saved one-hour mix before approving it.");
+ const saved=checked(await db.from("studio_records").update({data:{...record.data,MusicStudio:JSON.stringify(state)}})
+  .eq("id",aid).eq("kind","Artists").eq("rev",rev).select().maybeSingle());
+ if(!saved)throw new ApiError(409,"The artist workspace changed. Refresh before saving your mix.");
+ return saved;
 }
 async function websitePublication(aid:number,id:number,x:any){
  const release=checked(await db.from("studio_records").select("*").eq("id",id).eq("artist_id",aid).eq("kind","Releases").eq("rev",int(x.rev)).single());
@@ -179,10 +222,12 @@ async function savePlan(aid:number,x:any){
  if(![16,120,3600].includes(seconds)||!Array.isArray(ids)||ids.some(i=>!Number.isInteger(i)||i<1)||new Set(ids).size!==ids.length||ids.length>Math.floor(seconds/(seconds===3600?8:4))||!String(x.title||'').trim())throw new ApiError(400,"Choose a title, release length and valid movement selections.");
  const selected=ids.length?checked(await db.from("movement_shots").select("shot_no,direction").eq("artist_id",aid).in("shot_no",ids)):[];
  if(selected.length!==ids.length)throw new ApiError(400,"All selected movements must belong to this artist.");
- if(x.audio_id)byMime(await asset(aid,x.audio_id),"audio/");
+ const source=x.audio_id?byMime(await asset(aid,x.audio_id),"audio/"):null;
  const renderer=x.renderer||"fal";if(!["fal","ffmpeg","manual"].includes(renderer))throw new ApiError(400,"Choose a supported editing workflow.");
  const first=ids.length?checked(await db.from("movement_takes").select("direction").eq("artist_id",aid).eq("shot_no",ids[0]).eq("status","Approved").maybeSingle()):null;
- const data={Artist:String(aid),Title:String(x.title).trim().slice(0,120),Format:seconds===3600?"Listening set":"Promo",Seconds:String(seconds),Orientation:seconds===16?"Vertical":"Landscape",BPM:String(first?.direction?.bpm||selected.find(s=>s.shot_no===ids[0])?.direction?.bpm||120),Status:"Draft",PlanShots:JSON.stringify(ids),PlanAudio:String(x.audio_id||''),PlanRenderer:renderer,PlanQueued:"false"};
+ const mix=x.audio_id?musicState((await artist(aid)).data).approved.find(item=>item.assetId===x.audio_id):null;
+ if(source?.filename.endsWith(musicMasterSuffix)&&!mix)throw new ApiError(409,"Approve this soundtrack in Music Studio before using it in Production.");
+ const data={Artist:String(aid),Title:String(x.title).trim().slice(0,120),Format:seconds===3600?"Listening set":"Promo",Seconds:String(seconds),Orientation:seconds===16?"Vertical":"Landscape",BPM:String(mix?.recipe.bpm||first?.direction?.bpm||selected.find(s=>s.shot_no===ids[0])?.direction?.bpm||120),Status:"Draft",PlanShots:JSON.stringify(ids),PlanAudio:String(x.audio_id||''),PlanRenderer:renderer,PlanQueued:"false"};
  if(!x.id)return checked(await db.from("studio_records").insert({kind:"Releases",data}).select().single());
  const release=await releaseRecord(aid,int(x.id));
  if(release.data.Status!=="Draft")throw new ApiError(409,"Choose a new plan to edit a finished release.");
@@ -355,6 +400,7 @@ Deno.serve(async req=>{
   if(p[1]==="shots"&&p[3]==="takes"&&p.length===6)return json(await takeAction(aid,int(p[2]),p[4],p[5],x));
   if(p[1]==="scene-profile")return json(await saveSceneProfile(aid,x));
   if(p[1]==="wardrobe"&&p.length===2)return json(await approveWardrobe(aid,x));
+  if(p[1]==="music"&&p.length===2)return json(await editMusicStudio(aid,x));
   if(p[1]==="scene-frame")return json(await queueSceneFrame(aid,int(p[2]),x));
   if(p[1]==="generate"){
    const model=x.model||"h3-max",rate=model==="h3-max"?128:model==="veo-3.1-fast"?80:0;
