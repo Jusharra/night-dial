@@ -29,8 +29,8 @@ export function mountWorkspace(transport={}){
  let view='frame',stage=null,raf=0,dirty=false,working=false,loadSerial=0,toastTimer
  const roomOptions=rooms.map((r,i)=>[i,r[0]]),angleOptions=angles.map((x,i)=>[i,x]),moveOptions=moves.map((x,i)=>[i,x])
  const tabs=[['overview','Overview'],['creator','Artist Creator'],['music','Music Studio'],['movement','Movement Studio'],['production','Production'],['publishing','Schedule & Publishing'],['business','Licensing & Revenue']]
- const hasCreator=()=>directory.hosted&&artistId()===1
- const approvedMixes=()=>hasCreator()?musicState(detail.artist.data).approved:[]
+ const hasArtistStudios=()=>directory.hosted
+ const approvedMixes=()=>hasArtistStudios()?musicState(detail.artist.data).approved:[]
  let closeMusicStudio
  const chicagoOutfit=()=>chicagoOutfits.find(item=>item.id===detail.artist.data.ChicagoWardrobe)
  const shotRow=()=>detail?.shots.find(s=>s.shot_no===currentShot)
@@ -118,18 +118,22 @@ export function mountWorkspace(transport={}){
  }
  function workspaceHeader(){
    const a=detail.artist,p=portrait(a,detail.assets),data=a.data
-   return '<div class="hero" style="--artist-ink:'+ink(a.id)+'">'+(p?image(p.id):'<div class="studio-record" aria-hidden="true"><span></span></div>')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.filter(([key])=>!['creator','music'].includes(key)||hasCreator()).map(([k,label])=>'<a '+(route.tab===k?'class="active" aria-current="page" ':'')+'href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
+   return '<div class="hero" style="--artist-ink:'+ink(a.id)+'">'+(p?image(p.id):'<div class="studio-record" aria-hidden="true"><span></span></div>')+'<div class="hero-content"><small class="overline">Resident artist</small><h1>'+e(name(a))+'</h1><p>'+e(data.Genre)+' · '+e(data.Show||'Artist workspace')+'</p>'+button('Edit profile','edit-artist','small')+'</div></div><nav class="tabs" aria-label="Artist workspace">'+tabs.filter(([key])=>!['creator','music'].includes(key)||hasArtistStudios()).map(([k,label])=>'<a '+(route.tab===k?'class="active" aria-current="page" ':'')+'href="'+artistLink(a.id,k)+'">'+label+'</a>').join('')+'</nav>'
  }
+ function creatorImage(field,solFilename){
+   const id=detail.artist.data[field]
+   return detail.assets.find(a=>a.backup_state==='BackedUp'&&imgUrl(a.id)&&
+     (id?a.id===id:artistId()===1&&a.filename===solFilename))
+ }
+ const characterSheet=()=>creatorImage('CharacterSheetAsset','sol-vale-character-sheet.png')
  function creator(){
-   const assets=detail.assets.filter(a=>a.backup_state==='BackedUp'&&imgUrl(a.id))
-   const sheet=assets.find(a=>a.filename==='sol-vale-character-sheet.png')
-   const board=assets.find(a=>a.filename==='sol-vale-chicago-wardrobe.png')
+   const sheet=characterSheet(),board=creatorImage('WardrobeBoardAsset','sol-vale-chicago-wardrobe.png')
    const original=portrait(detail.artist,detail.assets),approved=chicagoOutfit()
-   const reference=sheet||original
-   return '<section class="panel creator-sheet" aria-labelledby="sheet-heading"><div class="creator-heading"><div><h2 id="sheet-heading">Character sheet</h2><p>Sol Vale’s base look</p></div>'+(reference?button('View full image','play:'+reference.id,'small'):'')+'</div>'+
-     (reference?image(reference.id,'creator-model-sheet',sheet?'Sol Vale from the front, three-quarter, profile and mixer views':'Sol Vale’s original DJ portrait'):empty('Character reference unavailable.'))+
-     '<div class="creator-signature"><span>Natural curls</span><span>Ivory headphones</span><span>Gold hoops</span><span>Burnt-orange jacket</span></div></section>'+
-     '<form id="wardrobeForm" class="panel creator-wardrobe"><fieldset><legend>Chicago Warehouse wardrobe</legend><p id="wardrobeStatus">'+(approved?'Approved · '+e(approved.name):'Choose an outfit to review and approve.')+'</p><div class="wardrobe-grid">'+
+   const reference=sheet||original,artistName=name(detail.artist)
+   const signature=artistId()===1&&!detail.artist.data.CharacterSheetAsset?'<div class="creator-signature"><span>Natural curls</span><span>Ivory headphones</span><span>Gold hoops</span><span>Burnt-orange jacket</span></div>':''
+   return '<section class="panel creator-sheet" aria-labelledby="sheet-heading"><div class="creator-heading"><div><h2 id="sheet-heading">Character sheet</h2><p>'+e(artistName)+'’s base look</p></div><div class="actions">'+(reference?button('View full image','play:'+reference.id,'small'):'')+button(original?'Change portrait':'Add portrait','creator-image:portrait','small')+button(sheet?'Change sheet':'Add character sheet','creator-image:sheet','small')+'</div></div>'+
+     (reference?image(reference.id,'creator-model-sheet',artistName+(sheet?' character sheet':' reference portrait')):empty('Add a portrait or character sheet to define this artist’s look.'))+signature+'</section>'+
+     '<form id="wardrobeForm" class="panel creator-wardrobe"><fieldset><legend>Chicago Warehouse wardrobe</legend><div class="creator-heading"><p id="wardrobeStatus">'+(approved?'Approved · '+e(approved.name):'Choose an outfit to review and approve.')+'</p>'+button(board?'Change fitting board':'Add fitting board','creator-image:board','small')+'</div><div class="wardrobe-grid">'+
      chicagoOutfits.map((item,index)=>'<label class="wardrobe-option"><span class="wardrobe-photo wardrobe-photo-'+index+'">'+(board?image(board.id,'',''):'')+'</span><span class="wardrobe-choice"><input type="radio" name="outfit" value="'+item.id+'" required '+(approved?.id===item.id?'checked':'')+'/><span><strong>'+e(item.name)+'</strong><span class="wardrobe-description">'+e(item.description)+'</span></span></span></label>').join('')+
      '</div></fieldset><div class="actions"><button type="submit" class="primary" disabled>Approve outfit</button>'+aHref('Open Music Studio',artistLink(artistId(),'music'),'button')+'</div></form>'
  }
@@ -245,14 +249,14 @@ export function mountWorkspace(transport={}){
    const audios=detail.assets.filter(a=>a.mime.startsWith('audio/')&&a.media_role==='Music')
    const mixes=approvedMixes().filter(mix=>artistAsset(mix.assetId)?.backup_state==='BackedUp')
    const media=detail.assets.filter(a=>['Reference','Music','Voice','Set','Promo','Movement clip','Source'].includes(a.media_role)&&
-     (!hasCreator()||a.media_role!=='Source'||!a.mime.startsWith('audio/')||mixes.some(mix=>mix.assetId===a.id)))
+     (!hasArtistStudios()||a.media_role!=='Source'||!a.mime.startsWith('audio/')||mixes.some(mix=>mix.assetId===a.id)))
    const plans=records('Releases').filter(r=>r.data.Status==='Draft'&&r.data.PlanShots!==undefined)
    const lastTrain=audios.find(a=>a.filename==='Last-Train-60min.mp3')
    const latest=mixes[0]
    const formValues=plan?.data||{},defaultAudio=latest?.assetId||lastTrain?.id||audios.find(a=>a.filename==='after-hours.mp3')?.id||audios[0]?.id||''
    const audioOptions=[...mixes.map(mix=>[mix.assetId,`${mix.recipe.title} · ${mix.recipe.bpm} BPM · 1 hour`]),...audios.map(a=>[a.id,a===lastTrain?'Last Train · 1-hour session mix':a.filename])]
    const planPicker=directory.hosted?group('Saved production plan',select('plan_id',[['','New plan'],...plans.map(r=>[r.id,r.data.Title+' · '+r.data.Seconds+'s'])],currentPlanId||'')):''
-   return '<div class="section-title"><div><h2>Create a release</h2><p>Choose and save separate movements for each preview, promo or official premiere.</p></div><div class="actions">'+(hasCreator()?aHref('Music Studio',artistLink(artistId(),'music')):button('Upload media','upload-general')+button('Generate music','gen-music','primary',directory.eleven?'':'disabled'))+'</div></div>'+
+   return '<div class="section-title"><div><h2>Create a release</h2><p>Choose and save separate movements for each preview, promo or official premiere.</p></div><div class="actions">'+(hasArtistStudios()?aHref('Music Studio',artistLink(artistId(),'music')):button('Upload media','upload-general')+button('Generate music','gen-music','primary',directory.eleven?'':'disabled'))+'</div></div>'+
        '<div class="two"><div class="panel"><h3>Movement selections</h3><div class="actions" style="margin:12px 0">'+button('Select all approved','select-approved','small',locked?'disabled':'')+(directory.hosted?group('Scene',select('production_scene',sceneOptions,productionScene)):'')+'<small id="editCount">'+editSelection.size+' selected in edit order</small></div>'+(choices.length?'<div class="shot-grid">'+choices.map(s=>productionCard(s,locked)).join('')+'</div>':empty('Add movement shots to this artist in Movement Studio.'))+'</div>'+
        '<form id="setForm" class="panel"><h3>Production plan</h3>'+planPicker+field('Release title','title',formValues.Title||latest?.recipe.title||(lastTrain?'Last Train':detail.artist.data.Show)||'New session','text',true)+group('Soundtrack',select('audio_id',[['','Choose music'],...audioOptions],plan?formValues.PlanAudio:defaultAudio))+group('Video format',select('seconds',[[16,'Preview · 16 seconds · vertical 9:16'],[120,'Promo · 2 minutes · landscape'],[3600,'Official premiere · 1 hour · landscape']],formValues.Seconds||16))+(directory.hosted?group('Assembly workflow',select('renderer',[['fal','Hosted fal renderer'],['ffmpeg','Astra / FFmpeg · this browser'],['manual','Manual / download edit plan']],formValues.PlanRenderer||'fal')):'')+'<p class="storage-notice" id="assemblyHelp">Save your selections while you prepare movements. Render once the selected takes are approved and the music is ready. Premiere masters are downloaded and uploaded to YouTube.</p><div class="actions">'+(directory.hosted?button('Save selections','save-plan','primary',locked?'disabled':'')+button('Test 16s edit · free','test-edit','small')+(plan?button('Download edit plan','download-plan','small'):''):'')+'<button type="submit" class="'+(directory.hosted?'':'primary')+'">Render selected clips</button></div>'+(locked?'<p class="message">This plan is rendering. Follow its job below.</p>':'')+'</form></div>'+
        '<div class="section-title"><div><h2>Releases & promos</h2><p>Review and approve media before distribution.</p></div>'+button('+ Release','record:Releases:0')+'</div>'+releaseCards(records('Releases'))+
@@ -299,7 +303,7 @@ export function mountWorkspace(transport={}){
    $('breadcrumb').innerHTML=route.page==='artist'?'<a href="#artists">Artists</a> / '+e(name(detail.artist)):'Night Dial / '+e(route.page[0].toUpperCase()+route.page.slice(1))
    if(route.page==='artist'){
      const stableAudio={connected:directory.stableAudio,credits:directory.stableAudioCredits}
-     const content=route.tab==='music'&&hasCreator()?musicStudio(detail.artist,detail.assets,imgUrl,artistLink(artistId(),'production'),stableAudio):route.tab==='creator'&&hasCreator()?creator():route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
+     const content=route.tab==='music'&&hasArtistStudios()?musicStudio(detail.artist,detail.assets,imgUrl,artistLink(artistId(),'production'),stableAudio):route.tab==='creator'&&hasArtistStudios()?creator():route.tab==='movement'?movement():route.tab==='production'?production():route.tab==='publishing'?publishing():route.tab==='business'?business():overview()
      screen.innerHTML=workspaceHeader()+content
      if($('musicStudio')){
        const aid=artistId(),root=$('musicStudio')
@@ -494,7 +498,7 @@ export function mountWorkspace(transport={}){
  }
  function sceneGenerateModal(){
    if(dirty)return notify('Save the scene and camera before requesting a frame.',true)
-   const d=direction(shotRow()),profile=detail.scene_profiles?.find(p=>p.room===d.room),references=detail.assets.filter(a=>a.mime.startsWith('image/')&&a.backup_state==='BackedUp'),fallback=portrait(detail.artist,detail.assets)?.id||'',sceneAnchor=sceneFrameRows(d.room,d.angle).find(r=>r.approved)?.asset_id
+   const d=direction(shotRow()),profile=detail.scene_profiles?.find(p=>p.room===d.room),references=detail.assets.filter(a=>a.mime.startsWith('image/')&&a.backup_state==='BackedUp'),fallback=portrait(detail.artist,detail.assets)?.id||characterSheet()?.id||'',sceneAnchor=sceneFrameRows(d.room,d.angle).find(r=>r.approved)?.asset_id
    modalForm('Generate scene frame · '+rooms[d.room][0],group('Character or scene reference',select('reference_asset_id',references.map(a=>[a.id,a.filename]),sceneAnchor||profile?.reference_asset_id||fallback,true))+field('Additional frame instructions','notes','','notes')+'<p>One medium-quality 16:9 image using GPT-Image-2.6 Flare. OpenAI bills image output at $30 per million tokens, image input at $8 per million, and text input at $5 per million. Total cost depends on the reference and output. Review the generated frame before approving it.</p>','Queue paid image request',async fd=>{
      if(!confirm('Use your OpenAI API credits for one scene-frame generation?'))throw Error('Request cancelled.')
      await api('/'+artistId()+'/scene-frame/'+currentShot,{...Object.fromEntries(fd),confirm:'GENERATE_FRAME'});return 'Scene-frame request queued'
@@ -574,6 +578,24 @@ export function mountWorkspace(transport={}){
      return a.backup_state==='BackedUp'?'Media uploaded and verified':'Media saved locally; backup needs attention'
    })
  }
+ function creatorImageModal(kind){
+   const fields={portrait:['Portrait','PortraitAsset'],sheet:['Character sheet','CharacterSheetAsset'],board:['Fitting board','WardrobeBoardAsset']}
+   if(!hasArtistStudios()||!Object.hasOwn(fields,kind))return
+   const [label,key]=fields[kind],aid=artistId(),rev=detail.artist.rev
+   const options=detail.assets.filter(a=>a.mime.startsWith('image/')&&a.backup_state==='BackedUp'&&!a.archived).map(a=>[a.id,a.filename])
+   const existing=options.length?group('Use an existing image',select('asset_id',[['','Choose image'],...options],detail.artist.data[key]||'')):''
+   const boardNote=kind==='board'?'<p>Use three equal columns ordered Black Moto, Oxblood Satin, then Indigo Utility.</p>':''
+   modalForm(label,existing+'<label>Upload PNG or JPEG<input type="file" name="file" accept="image/png,image/jpeg"/></label>'+boardNote,'Save image',async fd=>{
+     let id=fd.get('asset_id'),file=fd.get('file')
+     if(file?.size){
+       fd.set('role',kind==='portrait'?'Reference':'Source')
+       id=(await api('/'+aid+'/upload',fd)).id
+     }
+     if(!id)throw Error('Choose an image or upload a file.')
+     await api('/'+aid+'/creator-image',{kind,asset_id:id,rev})
+     return label+' saved to this artist'
+   })
+ }
  function play(id){
    const a=artistAsset(id)||directory.assets.find(x=>x.id===id)
    if(!a)return notify('Asset unavailable',true)
@@ -650,6 +672,7 @@ export function mountWorkspace(transport={}){
    }
    if(action==='upload-frame')return dirty?notify('Save the scene selection before uploading its frame.',true):uploadModal('Opening frame',a=>api('/'+artistId()+'/shots/'+currentShot+'/frame',{asset_id:a.id}))
    if(action==='upload-reference')return uploadModal('Reference')
+   if(action==='creator-image')return creatorImageModal(arg)
    if(action==='upload-general')return uploadModal('Source')
    if(action==='import')return uploadModal('Movement clip')
    if(action==='generate-one')return dirty?notify('Save direction first.',true):queue([currentShot])

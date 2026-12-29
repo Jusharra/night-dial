@@ -57,11 +57,11 @@ async function queueSceneFrame(aid:number,i:number,x:any){
  if(await bytesUsed()+8_000_000>limit)throw new ApiError(409,"Free storage space before generating a scene frame.");
  const a=(await artist(aid)).data,room=sceneRoom(s.direction),angle=int(s.direction.angle??0,0,2),profile=await sceneProfile(aid,room);
  const fallback=checked(await db.from("artist_assets").select("id").eq("artist_id",aid).eq("media_role","Reference").eq("backup_state","BackedUp").order("created_at").limit(1));
- const refId=x.reference_asset_id||profile?.reference_asset_id||a.PortraitAsset||fallback[0]?.id;
+ const refId=x.reference_asset_id||profile?.reference_asset_id||a.PortraitAsset||fallback[0]?.id||a.CharacterSheetAsset;
  if(!refId)throw new ApiError(409,"Upload the artist reference first.");
  const ref=byMime(await asset(aid,refId),"image/");await mediaUrl(ref);
  const outfit=room===chicagoRoom?chicagoOutfits.find(item=>item.id===a.ChicagoWardrobe):undefined;
- const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600),outfit?"Approved Chicago Warehouse wardrobe takes precedence over clothing in the reference: "+outfit.description+" Keep the reference face, skin tone, hair, build, headphones and hoops.":""].filter(Boolean).join(" ");
+ const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600),outfit?"Approved Chicago Warehouse wardrobe takes precedence over clothing in the reference: "+outfit.description+" Keep the reference face, skin tone, hair, proportions and signature accessories.":""].filter(Boolean).join(" ");
  return checked(await db.from("artist_jobs").insert({artist_id:aid,shot_no:i,action:"Scene frame",state:"Queued",due_at:now(),details:{title:ROOMS[room]+" · "+ANGLES[angle],room,angle,reference_asset_id:ref.id,shot_updated_at:s.updated_at,prompt,model:"gpt-image-2.6-flare",result_asset_id:crypto.randomUUID()}}).select().single());
 }
 async function astraDirection(aid:number,x:any){
@@ -81,9 +81,12 @@ async function directory(){
  const [records,workspaces,assets,shots,used,fal,eleven,openai,takes,stability]=await Promise.all([
   db.from("studio_records").select("*").order("id"),db.from("artist_workspaces").select("*").order("artist_id"),
   db.from("artist_assets").select("*").eq("media_role","Reference"),db.from("movement_shots").select("artist_id,shot_no,state"),bytesUsed(),secret("FAL_KEY"),secret("ELEVENLABS_API_KEY"),secret("OPENAI_API_KEY"),db.from("movement_takes").select("artist_id,shot_no").eq("status","Approved"),secret(stabilityKey)]);
- const [views,falStatus]=await Promise.all([assetViews(checked(assets)),falConnection(fal)]);
+ const rows=checked(records),references=checked(assets),known=new Set(references.map(a=>a.id));
+ const portraits=rows.flatMap(r=>r.kind==="Artists"&&r.data.PortraitAsset&&!known.has(r.data.PortraitAsset)?[r.data.PortraitAsset]:[]);
+ const customPortraits=portraits.length?checked(await db.from("artist_assets").select("*").in("id",portraits)):[];
+ const [views,falStatus]=await Promise.all([assetViews([...references,...customPortraits]),falConnection(fal)]);
  const approved=new Set(checked(takes).map(t=>t.artist_id+":"+t.shot_no));
- return {records:checked(records),workspaces:checked(workspaces),assets:views,shots:checked(shots).map(s=>({...s,has_approved:approved.has(s.artist_id+":"+s.shot_no)})),
+ return {records:rows,workspaces:checked(workspaces),assets:views,shots:checked(shots).map(s=>({...s,has_approved:approved.has(s.artist_id+":"+s.shot_no)})),
   bytes:used,limit,hosted:true,fal:falStatus==="Connected",falStatus,falSaved:!!fal,eleven:!!eleven,openai:!!openai,stableAudio:!!stability,stableAudioCredits,connected:[]};
 }
 async function detail(aid:number){
@@ -108,7 +111,7 @@ async function saveRecord(x:any){
  delete data.WebsitePublished;delete data.WebsitePublishedAt;
  if(kind==="Releases")for(const key of ["YouTubeId","YouTubeUrl","PremiereAt","LaunchCopy","CopyModel","PlanShots","PlanAudio","PlanRenderer","PlanQueued","MasterReady"])delete data[key];
  if(kind==="Artists"){
-  delete data.ChicagoWardrobe;delete data.ChicagoWardrobeApprovedAt;delete data.MusicStudio;
+  for(const key of ["ChicagoWardrobe","ChicagoWardrobeApprovedAt","CharacterSheetAsset","WardrobeBoardAsset","MusicStudio"])delete data[key];
   if(!data.Name?.trim()||!data.Genre?.trim()||(id&&id!==aid))throw new ApiError(400,"Artist name and musical style are required.");
   for(const [field,prefix] of [["PortraitAsset","image/"],["RehearsalAudio","audio/"]])if(data[field]&&id)byMime(await asset(aid,data[field]),prefix);
  }else if(aid){await workspace(aid);data.Artist=String(aid);}else if(!["Contacts","Income"].includes(kind))throw new ApiError(400,"Choose an artist.");
@@ -133,16 +136,29 @@ async function saveRecord(x:any){
  }
  return result;
 }
+async function updateCreator(aid:number,rev:number,changes:(record:any)=>Record<string,string>){
+ await workspace(aid);
+ const record=await artist(aid);
+ if(record.rev!==rev)throw new ApiError(409,"The artist changed. Refresh and try again.");
+ const fields=changes(record);
+ if(!Object.keys(fields).length)return record;
+ const updated=checked(await db.from("studio_records").update({data:{...record.data,...fields}}).eq("id",aid).eq("kind","Artists").eq("rev",rev).select().maybeSingle());
+ if(!updated)throw new ApiError(409,"The artist changed. Refresh and try again.");
+ return updated;
+}
 async function approveWardrobe(aid:number,x:any){
- if(aid!==1||x.confirm!=="APPROVE_WARDROBE")throw new ApiError(400,"Confirm Sol Vale’s Chicago Warehouse outfit.");
+ if(x.confirm!=="APPROVE_WARDROBE")throw new ApiError(400,"Confirm the Chicago Warehouse outfit.");
  const outfit=chicagoOutfits.find(item=>item.id===x.outfit);
  if(!outfit)throw new ApiError(400,"Choose a Chicago Warehouse outfit.");
- const record=await artist(aid),rev=int(x.rev);
- if(record.rev!==rev)throw new ApiError(409,"The artist changed. Refresh and review your outfit again.");
- if(record.data.ChicagoWardrobe===outfit.id)return record;
- const updated=checked(await db.from("studio_records").update({data:{...record.data,ChicagoWardrobe:outfit.id,ChicagoWardrobeApprovedAt:now()}}).eq("id",aid).eq("kind","Artists").eq("rev",rev).select().maybeSingle());
- if(!updated)throw new ApiError(409,"The artist changed. Refresh and review your outfit again.");
- return updated;
+ return updateCreator(aid,int(x.rev),r=>r.data.ChicagoWardrobe===outfit.id?{}:{ChicagoWardrobe:outfit.id,ChicagoWardrobeApprovedAt:now()});
+}
+async function saveCreatorImage(aid:number,x:any){
+ const fields={portrait:"PortraitAsset",sheet:"CharacterSheetAsset",board:"WardrobeBoardAsset"} as const;
+ const kind=x.kind as keyof typeof fields;
+ if(!Object.hasOwn(fields,kind))throw new ApiError(400,"Choose a portrait, character sheet, or fitting board.");
+ const image=byMime(await asset(aid,x.asset_id),"image/");
+ await mediaUrl(image);
+ return updateCreator(aid,int(x.rev),record=>record.data[fields[kind]]===image.id?{}:{[fields[kind]]:image.id});
 }
 async function musicMaster(aid:number,id:string){
  const a=byMime(await asset(aid,id),"audio/");
@@ -184,6 +200,34 @@ async function stableAudioStudio(aid:number,x:any){
   throw new ApiError(409,"Wait for the current Stable Audio generation to finish.");
  }
  return checked(result);
+}
+async function musicLibrary(aid:number,x:any){
+ await workspace(aid);
+ const sharedPath="music-library/",pageSize=24;
+ const originals=()=>db.from("artist_assets").select("*").in("media_role",["Source","Music"]).like("mime","audio/%")
+  .eq("backup_state","BackedUp").eq("deletion_pending",false).lte("bytes",150_000_000)
+  .not("source_path","like",sharedPath+"%").not("filename","like","%"+musicMasterSuffix);
+ if(x.action==="list"){
+  const offset=int(x.offset??0,0,100000);
+  const [raw,artists,aliases]=await Promise.all([
+   originals().order("created_at",{ascending:false}).order("id").range(offset,offset+pageSize),
+   db.from("studio_records").select("id,artist_name:data->>Name").eq("kind","Artists"),
+   db.from("artist_assets").select("source_path").eq("artist_id",aid).eq("backup_state","BackedUp").like("source_path",sharedPath+"%")
+  ]);
+  const rows=checked(raw),names=new Map(checked(artists).map(a=>[a.id,a.artist_name])),linked=new Set(checked(aliases).map(a=>a.source_path));
+  const views=await assetViews(rows.slice(0,pageSize));
+  return {assets:views.map(a=>({...a,artist_name:names.get(a.artist_id),in_studio:a.artist_id===aid||linked.has(sharedPath+a.id)})),next_offset:rows.length>pageSize?offset+pageSize:null};
+ }
+ if(x.action!=="use")throw new ApiError(400,"Choose a track from the audio library.");
+ const source=checked(await originals().eq("id",x.asset_id).maybeSingle());
+ if(!source?.storage_parts?.length)throw new ApiError(404,"This library track is unavailable.");
+ if(source.artist_id===aid)return (await assetViews([source]))[0];
+ const source_path=sharedPath+source.id;
+ const {filename,mime,bytes,sha256,storage_parts}=source;
+ const saved=checked(await db.from("artist_assets").upsert({id:crypto.randomUUID(),artist_id:aid,source_path,filename,mime,bytes,sha256,storage_parts,media_role:"Source",backup_state:"BackedUp"},
+  {onConflict:"artist_id,source_path,sha256",ignoreDuplicates:true}).select().maybeSingle());
+ const row=saved||checked(await db.from("artist_assets").select("*").eq("artist_id",aid).eq("source_path",source_path).eq("sha256",sha256).single());
+ return (await assetViews([row]))[0];
 }
 async function editMusicStudio(aid:number,x:any){
  await workspace(aid);
@@ -432,8 +476,10 @@ Deno.serve(async req=>{
   if(p[1]==="shots"&&p[3]==="takes"&&p.length===6)return json(await takeAction(aid,int(p[2]),p[4],p[5],x));
   if(p[1]==="scene-profile")return json(await saveSceneProfile(aid,x));
   if(p[1]==="wardrobe"&&p.length===2)return json(await approveWardrobe(aid,x));
+  if(p[1]==="creator-image"&&p.length===2)return json(await saveCreatorImage(aid,x));
   if(p[1]==="music"&&p.length===2)return json(await editMusicStudio(aid,x));
   if(p[1]==="stable-audio"&&p.length===2)return json(await stableAudioStudio(aid,x));
+  if(p[1]==="music-library"&&p.length===2)return json(await musicLibrary(aid,x));
   if(p[1]==="scene-frame")return json(await queueSceneFrame(aid,int(p[2]),x));
   if(p[1]==="generate"){
    const model=x.model||"h3-max",rate=model==="h3-max"?128:model==="veo-3.1-fast"?80:0;

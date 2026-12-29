@@ -33,6 +33,12 @@ export function musicStudio(artist,assets,mediaUrl,productionUrl,stableAudio){
         <p class="music-source-note">Select one mix or up to eight stems with a common start.</p>
         <div id="musicSources">${sources.map(a=>sourceRow(a,tracks.get(a.id))).join('')}</div>
         <audio id="musicSourcePlayer" controls preload="none" aria-label="Source preview" hidden></audio>
+        <details id="musicLibrary" class="music-provider" open><summary>Shared audio library</summary>
+          <p class="music-source-note">Import older downloads from <a href="https://stableaudio.com/" target="_blank" rel="noopener noreferrer">Stable Audio ↗</a> to use them across Night Dial.</p>
+          <div id="musicLibraryItems" class="music-library-items"></div>
+          <div class="actions">${action('Refresh library','library-refresh','small')}<button type="button" data-music="library-more" class="small" hidden>Load more</button></div>
+          <output id="musicLibraryStatus" class="message" role="status"></output>
+        </details>
       </section>
       <section class="panel"><h3>Loop and mix</h3>
         <label>Mix title<input id="musicTitle" value="${escape(recipe?.title||'')}" maxlength="100" required/></label>
@@ -60,8 +66,10 @@ export function musicStudio(artist,assets,mediaUrl,productionUrl,stableAudio){
 export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onBusy,onSaved,refresh,stableAudio}){
   const get=id=>root.querySelector(`#${id}`)
   const status=get('musicStatus'),sources=get('musicSources'),loopPlayer=get('musicLoopPlayer'),sourcePlayer=get('musicSourcePlayer')
+  const library=get('musicLibrary')
   const abort=new AbortController()
   let record=artist,busy=false,renderer=null,previewUrl='',prepared=null,stableTimer,stableInProgress=false,stableRequest
+  let libraryItems=[],libraryNext=null,libraryLoading=false
   const tell=text=>{if(!abort.signal.aborted)status.textContent=text}
   const beforeLeaving=event=>{if(busy){event.preventDefault();event.returnValue=''}}
   window.addEventListener('beforeunload',beforeLeaving)
@@ -109,6 +117,31 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
     const body=new FormData();body.set('file',file);body.set('role','Source')
     return api(`/${artist.id}/upload`,body)
   }
+  const addSource=asset=>{
+    if(asset.backup_state!=='BackedUp'||sources.querySelector(`input[value="${asset.id}"]`))return false
+    sources.insertAdjacentHTML('afterbegin',sourceRow(asset));return true
+  }
+  function paintLibrary(){
+    get('musicLibraryItems').innerHTML=libraryItems.length?libraryItems.map(a=>`<div class="music-library-row"><div><strong>${escape(a.filename)}</strong><small>${escape(a.artist_name||'Night Dial')}</small></div><div class="actions">
+      ${a.url?`<button type="button" class="small" data-audition="${escape(a.id)}">Listen</button>`:''}
+      ${a.in_studio?'<small>In this studio</small>':`<button type="button" class="small" data-library-use="${escape(a.id)}">Add to this artist</button>`}
+      </div></div>`).join(''):'<p class="music-source-note">Upload audio to start this library.</p>'
+    library.querySelector('[data-music=library-more]').hidden=libraryNext===null
+  }
+  async function loadLibrary(append=false){
+    if(libraryLoading||abort.signal.aborted||(append&&libraryNext===null))return
+    libraryLoading=true
+    const info=get('musicLibraryStatus');info.textContent='Loading audio…'
+    try{
+      const {assets,next_offset}=await api(`/${artist.id}/music-library`,{action:'list',offset:append?libraryNext:0})
+      if(abort.signal.aborted)return
+      libraryItems=append?[...libraryItems,...assets]:assets
+      libraryNext=next_offset
+      paintLibrary();info.textContent=''
+    }catch(error){if(!abort.signal.aborted)info.textContent=error.message}
+    finally{libraryLoading=false}
+  }
+  library?.addEventListener('toggle',()=>{if(library.open)void loadLibrary()})
   const tellStable=text=>{if(!abort.signal.aborted&&get('stableAudioStatus'))get('stableAudioStatus').textContent=text}
   async function pollStableAudio(){
     clearTimeout(stableTimer)
@@ -121,9 +154,7 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
       const area=get('stableAudioJobs')
       area.hidden=!jobs.length
       area.innerHTML=jobs.slice(0,4).map(job=>`<p><strong>${escape(job.title)}</strong> · ${escape(job.message||(job.state==='Queued'?'Queued for Stable Audio':job.state))}</p>`).join('')
-      for(const asset of assets){
-        if(asset.backup_state==='BackedUp'&&!sources.querySelector(`input[value="${asset.id}"]`))sources.insertAdjacentHTML('afterbegin',sourceRow(asset))
-      }
+      if(assets.map(addSource).includes(true)&&library?.open)void loadLibrary()
       if(stableInProgress)stableTimer=setTimeout(pollStableAudio,12000)
       sync()
     }catch(error){tellStable(error.message);if(!abort.signal.aborted&&stableInProgress)stableTimer=setTimeout(pollStableAudio,15000)}
@@ -155,7 +186,22 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
       if(!url)return tell('This file is stored in parts. Select it and preview your loop to listen.')
       loopPlayer.pause();sourcePlayer.src=url;sourcePlayer.hidden=false;sourcePlayer.play().catch(()=>{});return
     }
+    if(button.dataset.libraryUse){
+      setBusy(true)
+      const info=get('musicLibraryStatus');info.textContent='Adding track…'
+      try{
+        const asset=await api(`/${artist.id}/music-library`,{action:'use',asset_id:button.dataset.libraryUse})
+        if(abort.signal.aborted)return
+        addSource(asset)
+        libraryItems=libraryItems.map(item=>item.id===button.dataset.libraryUse?{...item,in_studio:true}:item)
+        paintLibrary();info.textContent='Added to Audio sources.'
+      }catch(error){if(!abort.signal.aborted)info.textContent=error.message}
+      finally{if(!abort.signal.aborted)setBusy(false)}
+      return
+    }
     if(!task)return
+    if(task==='library-refresh')return loadLibrary()
+    if(task==='library-more')return loadLibrary(true)
     if(task==='stable-generate')return generateSource()
     setBusy(true)
     try{
@@ -168,10 +214,11 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
         for(const file of files){
           if(abort.signal.aborted)return
           tell(`Backing up ${file.name}…`)
-          try{const asset=await upload(file);sources.insertAdjacentHTML('afterbegin',sourceRow(asset));count++}
+          try{const asset=await upload(file);addSource(asset);count++}
           catch(error){throw Error(`${count?`${count} backed up. `:''}${file.name}: ${error.message}`)}
         }
         tell(`${count} ${count===1?'source':'sources'} backed up.`)
+        if(library?.open)void loadLibrary()
         return
       }
       const value=recipe()
@@ -207,6 +254,7 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
     finally{if(!abort.signal.aborted)setBusy(false)}
   })
   sync()
+  if(library?.open)void loadLibrary()
   if(stableAudio?.connected)void pollStableAudio()
   return ()=>{clearTimeout(stableTimer);window.removeEventListener('beforeunload',beforeLeaving);abort.abort();renderer?.close();renderer=null;resetPreview();onBusy(false)}
 }

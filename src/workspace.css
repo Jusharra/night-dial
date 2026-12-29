@@ -48,6 +48,9 @@ input:not([type=checkbox]),textarea,select{background:#101013;border-color:#ffff
 .music-provider p{margin-top:10px}
 .music-provider-jobs{margin:10px 0;padding:8px 12px;background:#121214;border-radius:8px;font-size:12px;overflow-wrap:anywhere}
 .music-provider-jobs p+p{margin-top:6px}
+.music-library-items{display:grid;margin:8px 0;max-height:240px;overflow:auto}
+.music-library-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.music-library-row strong,.music-library-row small{display:block;font-size:12px}
 .creator-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px}
 .creator-heading h2{margin:0 0 4px}
 .creator-model-sheet{display:block;width:100%;max-height:520px;object-fit:contain;border-radius:8px;background:#151416}
