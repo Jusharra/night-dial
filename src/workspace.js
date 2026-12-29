@@ -678,7 +678,7 @@ export function mountWorkspace(transport={}){
    }
    if(action==='connect'){
      if(arg==='STABILITY_API_KEY')return modalForm('Connect Stable Audio',field('Stability Platform API key','key','','password',true)+
-       '<p><a href="https://platform.stability.ai/account/keys" target="_blank" rel="noopener noreferrer">Open Stability API keys ↗</a></p>','Verify and save',async fd=>{
+       '<p><a href="https://platform.stability.ai/dashboard/api-keys" target="_blank" rel="noopener noreferrer">Open Stability API keys ↗</a></p>','Verify and save',async fd=>{
        const result=await api('/settings',{name:arg,key:String(fd.get('key')).trim()})
        return `Stable Audio connected · ${result.credits.toLocaleString(undefined,{maximumFractionDigits:2})} API credits available`
      })

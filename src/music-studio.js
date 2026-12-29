@@ -139,7 +139,7 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
     setBusy(true);tellStable('Queuing generation…')
     try{
       await api(`/${artist.id}/stable-audio`,{action:'generate',title,prompt,seconds,bpm,request_id:stableRequest.id,credits:stableAudio.credits,confirm:'GENERATE_STABLE_AUDIO'})
-      stableRequest=null;stableInProgress=true;tellStable('Queued. The track will appear in Audio sources after backup.')
+      stableRequest=null;stableInProgress=true;tellStable('')
     }catch(error){tellStable(error.message)}
     finally{if(!abort.signal.aborted){setBusy(false);await pollStableAudio()}}
   }
