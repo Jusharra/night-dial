@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {rooms} from './shots.js'
+import {rehearsalSubject} from '../supabase/functions/_shared/rehearsal-subject.ts'
 
 export function createStage(canvas,output=null){
  const renderer=new T.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:!!output})
@@ -68,16 +69,96 @@ export function createStage(canvas,output=null){
  }
  for(let j=0;j<8;j++)mesh(backdrops[1],new T.TorusGeometry(1.7+j*.39,.012,5,80),0xfca364,0,1.15,0,1,1,1,true)
  ball(backdrops[2],0xfca364,1.65,1.65,0,.74,.74,.2,true)
+ let danceFloor,recordPlayer,water
+ function createDanceFloor(){
+   const floor=group(world,0,0,0)
+   box(floor,0x3a2927,0,-.05,0,7.8,.1,6.1)
+   for(let i=0;i<4;i++)box(floor,0x75482d,0,.001,(i-1.5)*1.35,7.4,.002,.018)
+   const pairs=[[-1.95,.7,.52],[-.35,1.1,1.41],[.26,-1.42,.78],[2.08,-.36,1.13]]
+   const tones=[0x6e402c,0x8c5634,0x4d2d21,0xa4694b]
+   const clothes=[0xa47952,0x45323c,0x55645e,0xc8a177,0x303844,0x7c485b,0x7d786c,0x2c3945]
+   const dancers=pairs.flatMap(([x,z,heading],i)=>[-1,1].map((side,j)=>{
+     const index=i*2+j,skinTone=tones[(i+j)%tones.length],shirt=clothes[index]
+     const root=group(floor,x+side*.48*Math.sin(heading),0,z+side*.48*Math.cos(heading))
+     const torso=group(root,0,.92,0)
+     ball(torso,shirt,0,.28,0,.2,.37,.115)
+     ball(torso,skinTone,0,.68,.005,.105,.14,.102)
+     ball(torso,hair,0,.742,-.015,.115,.101,.109)
+     const limbs=[-1,1].map(s=>{
+       const arm=group(torso,s*.19,.49,0)
+       ball(arm,shirt,0,-.1,0,.055,.14,.057)
+       const elbow=group(arm,0,-.22,0)
+       elbow.rotation.x=-.95
+       ball(elbow,skinTone,0,-.11,0,.046,.13,.046)
+       const leg=group(root,s*.083,.99,0)
+       ball(leg,dark,0,-.22,0,.077,.29,.077)
+       ball(leg,dark,0,-.63,.02,.067,.24,.065)
+       ball(leg,dark,0,-.906,.067,.075,.05,.116)
+       return {arm,leg}
+     })
+     return {root,torso,limbs,x:root.position.x,z:root.position.z,heading:heading+(side>0?Math.PI:0),index}
+   }))
+   return {floor,dancers}
+ }
+ function createRecordPlayer(){
+   const player=group(world,0,.7,0)
+   box(player,dark,0,0,0,2,.22,1.7)
+   const disc=group(player,-.22,.12,0)
+   mesh(disc,cylinder,0x211d22,0,0,0,.62,.07,.62)
+   for(const radius of [.22,.34,.45,.54]) {
+     const groove=mesh(disc,new T.TorusGeometry(radius,.004,6,64),0x56515c,0,.042,0,1,1,1)
+     groove.rotation.x=-Math.PI/2
+   }
+   mesh(disc,cylinder,0xb7662e,0,.044,0,.18,.012,.18)
+   box(disc,ivory,0,.052,.11,.08,.005,.025)
+   const tonearm=box(player,0xc7b3a2,.56,.21,.18,.04,.045,.79)
+   tonearm.rotation.y=-.34
+   mesh(player,cylinder,0x756778,.69,.14,-.19,.11,.16,.11)
+   return {player,disc}
+ }
+ function createWater(){
+   const surface=group(world,0,0,0)
+   box(surface,0x13424d,0,-.045,-.7,8,.09,5.7)
+   const waves=Array.from({length:5},(_,i)=>box(surface,i%2?0x4c9290:0x9cc7b9,0,.015,i*.7-2.25,7.7,.025,.1))
+   return {surface,waves}
+ }
  const axis=v(0,1,0)
  function limb(m,a,b){m.position.lerpVectors(a,b,.5);m.scale.y=a.distanceTo(b)/2+.064;m.quaternion.setFromUnitVectors(axis,b.clone().sub(a).normalize())}
  function frame(shot,t,beatTime=t){
-   const [, ,type,color]=rooms[shot.room],m=shot.move
+   const [, ,type,roomColor]=rooms[shot.room],m=shot.move
+   const subject=rehearsalSubject(shot),crowd=subject==='crowd',dj=subject==='dj'
+   const color=crowd&&shot.room===3?0xffa047:roomColor
+   if(crowd&&!danceFloor)danceFloor=createDanceFloor()
+   if(danceFloor)danceFloor.floor.visible=crowd
+   if(subject==='record'&&!recordPlayer)recordPlayer=createRecordPlayer()
+   if(recordPlayer)recordPlayer.player.visible=subject==='record'
+   if(subject==='water'&&!water)water=createWater()
+   if(water)water.surface.visible=subject==='water'
+   person.visible=deck.visible=dj
+   for(const {palm,upper,lower} of arms)palm.visible=upper.visible=lower.visible=dj
    jacket.color.setHex(shot.wardrobe?.jacket??orange)
    undershirt.material.color.setHex(shot.wardrobe?.top??dark)
    backdrops.forEach((g,i)=>g.visible=i===['city','club','sea'].indexOf(type))
    glow.color.set(color);rim.color.set(color)
    world.background=new T.Color(color).multiplyScalar(.038)
    const beat=beatTime*Math.PI*2*(shot.bpm||120)/60, amount=Math.min(1,(1-Math.cos(t*Math.PI/2))*.8)
+   if(subject==='record')recordPlayer.disc.rotation.y=-beatTime*Math.PI*2*33.333/60
+   if(subject==='water')water.waves.forEach((wave,i)=>{
+     wave.position.z=i*.7-2.25+.3*Math.sin(t*1.35+i*.5)
+     wave.position.y=.015+.011*Math.sin(t*1.5+i)
+     wave.rotation.y=.09*Math.sin(t*.7+i*.7)
+   })
+   if(crowd)for(const {root,torso,limbs,x,z,heading,index} of danceFloor.dancers){
+     const phrase=beat/2+index*.52,sway=Math.sin(phrase),bounce=Math.cos(beat+index*.18)
+     root.position.set(x+.09*sway,.018*(1-bounce),z+.055*Math.cos(phrase))
+     root.rotation.y=heading+.13*sway
+     torso.rotation.set(.045*bounce,0,.09*sway)
+     limbs.forEach(({arm,leg},side)=>{
+       const step=sway*(side?1:-1)
+       arm.rotation.set(-.68+.24*step,0,(side?1:-1)*.18)
+       leg.rotation.x=.14*step
+     })
+   }
    person.position.x=.065*Math.sin(beat/4)*(m===5?1.9:1)
    person.position.y=.015*Math.sin(beat)
    head.rotation.set(.27+.085*Math.sin(beat)-(m===3?.32*amount:0),.18*Math.sin(beat/5),m===1?-.18*amount:.044*Math.cos(beat/2))
@@ -106,8 +187,19 @@ export function createStage(canvas,output=null){
    if(!w||!h)return
    if(canvas.width!==Math.floor(w*renderer.getPixelRatio())||canvas.height!==Math.floor(h*renderer.getPixelRatio()))renderer.setSize(w,h,false)
    camera.aspect=w/h;camera.updateProjectionMatrix()
-   camera.position.copy([v(.25*Math.sin(t/4),1.66,4.4),v(2.05,1.84,2.39),v(.35,2.27,2.07)][shot.angle])
-   camera.lookAt(0,[1.22,1.47,.8][shot.angle],shot.angle===2?.56:0)
+   if(crowd){
+     camera.position.set(3.35+.28*Math.sin(t/3),6.05,7.2)
+     camera.lookAt(0,.57,-.15)
+   }else if(subject==='record'){
+     camera.position.set(1.08,2.58,2.1)
+     camera.lookAt(0,.73,0)
+   }else if(!dj){
+     camera.position.set(2.8+.55*Math.sin(t/3),2.8,6.2)
+     camera.lookAt(0,.35,-1.05)
+   }else{
+     camera.position.copy([v(.25*Math.sin(t/4),1.66,4.4),v(2.05,1.84,2.39),v(.35,2.27,2.07)][shot.angle])
+     camera.lookAt(0,[1.22,1.47,.8][shot.angle],shot.angle===2?.56:0)
+   }
    renderer.render(world,camera)
  }
  frame.dispose=()=>renderer.dispose()

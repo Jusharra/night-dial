@@ -1,4 +1,5 @@
 import {wardrobeFrameKey} from "./wardrobe.ts";
+import {rehearsalSubject} from "./rehearsal-subject.ts";
 
 export function retiredFrameIds(direction: { retiredFrameIds?: string[] }) {
  return Array.isArray(direction.retiredFrameIds) ? direction.retiredFrameIds : [];
@@ -21,7 +22,9 @@ export function canAttachSceneFrame(job: any, shot: any, artistData: Record<stri
  const roomMatches=Number.isInteger(shot.direction.room)
   ? shot.direction.room===d.room
   : String(shot.direction.location??"").toLowerCase()===String(d.source_scene_location??"").toLowerCase();
+ const subject=rehearsalSubject(shot.direction);
  return roomMatches&&(shot.direction.angle??0)===d.angle
   &&(shot.frame_asset_id??null)===d.source_frame_asset_id
-  &&wardrobeFrameKey(artistData,d.room,d.reference_asset_id)===d.wardrobe_frame;
+  &&(d.subject===undefined||subject===d.subject)
+  &&(subject==="dj"?wardrobeFrameKey(artistData,d.room,d.reference_asset_id):null)===d.wardrobe_frame;
 }

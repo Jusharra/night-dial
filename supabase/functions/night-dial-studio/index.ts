@@ -2,12 +2,14 @@ import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChan
 import {cleanCopy,generateCopy} from "../_shared/launch-copy.ts";
 import {outfits,sceneWardrobe,sceneWardrobes,wardrobeFrameKey} from "../_shared/wardrobe.ts";
 import {inactiveFrameIds,replacedFrameDirection,retiredFrameIds} from "../_shared/scene-frame.ts";
+import {rehearsalSubject} from "../_shared/rehearsal-subject.ts";
 import {isHourMaster,musicMasterSuffix,musicState,readMusicRecipe} from "../_shared/music-recipe.ts";
 import {stableAudioAction,stableAudioCredits,stableAudioModel,stabilityBalance,stabilityKey,StabilityError} from "../_shared/stable-audio.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
 const ANGLES=["Front wide","Side portrait","Mixer detail"];
 const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold one headphone cup against the ear and nod","Slide the channel fader smoothly","Greet the room with a relaxed wave and return to the mixer","Tap a cue pad with one finger, then lift the hand","Sway gently and nod to the beat"];
 const MOVE_LABELS=["EQ turn","Headphone cue","Fader ride","Crowd greeting","Cue pad","Beat sway"];
+const CUTAWAY_ACTION={crowd:"People dance naturally in small groups",record:"The record turns smoothly beneath the tonearm",water:"Water moves naturally across the frame",scene:"A restrained camera drift reveals the setting"};
 const kinds=["Artists","Releases","Events","Distribution","Licenses","Income","Contacts"];
 const roles=["Reference","Opening frame","Movement clip","Music","Set","Promo","Voice","Source"];
 const mediaTypes=["image/png","image/jpeg","video/mp4","audio/mpeg","audio/wav","audio/x-wav"];
@@ -38,12 +40,13 @@ async function registerSceneFrame(aid:number,d:any,id:string,approved=false){
 }
 function describeDirection(a:any,b:any,profile:any){
  const room=int(b.room??0,0,11),angle=int(b.angle??0,0,2),move=int(b.move??5,0,5),bpm=int(b.bpm??120,60,180);
- const outfit=sceneWardrobe(a,room);
+ const subject=rehearsalSubject(b),dj=subject==="dj",outfit=dj?sceneWardrobe(a,room):null;
  const d={label:String(b.label||"New movement").slice(0,100),location:ROOMS[room],
-  room,angle,move,bpm,action:String(b.action||"").slice(0,600),extra:String(b.extra||"").slice(0,600)};
- const prompt=["Eight-second cinematic 16:9 take of "+a.Name+". Preserve the attached reference identity, face, hair, wardrobe, and equipment.",
-  "Setting: "+d.location+". Camera: "+ANGLES[angle]+".","Performance at "+bpm+" BPM ("+a.Genre+"): "+MOVES[move]+".",
-  "Natural full-body rhythm, realistic hand contact, stable anatomy and equipment. No dialogue, titles, logos or cuts.",outfit?"Approved wardrobe: "+outfit.description:"",profile?.look?"Scene continuity: "+profile.look.slice(0,300):"",d.action,d.extra].filter(Boolean).join(" ").slice(0,1800);
+  room,angle,move,bpm,subject,cutaway:!dj,action:String(b.action||"").slice(0,600),extra:String(b.extra||"").slice(0,600)};
+ const prompt=[dj?"Eight-second cinematic 16:9 take of "+a.Name+". Preserve the attached reference identity, face, hair, wardrobe, and equipment.":"Eight-second cinematic 16:9 cutaway. Keep the subjects and framing of the reference. No added DJ.",
+  "Setting: "+d.location+". Camera: "+(subject==="crowd"?"Elevated wide":subject==="record"?"Record close-up":ANGLES[angle])+".","Performance at "+bpm+" BPM ("+a.Genre+"): "+(dj?MOVES[move]:CUTAWAY_ACTION[subject])+".",
+  dj?"Natural full-body rhythm, realistic hand contact, stable anatomy and equipment.":"Natural continuous motion and stable scene geometry.",
+  "No dialogue, titles, logos or cuts.",outfit?"Approved wardrobe: "+outfit.description:"",profile?.look?"Scene continuity: "+profile.look.slice(0,300):"",d.action,d.extra].filter(Boolean).join(" ").slice(0,1800);
  return {direction:d,prompt};
 }
 async function direction(aid:number,b:any){
@@ -94,22 +97,27 @@ async function queueSceneFrame(aid:number,i:number,x:any){
  const refId=x.reference_asset_id||profile?.reference_asset_id||a.PortraitAsset||fallback[0]?.id||a.CharacterSheetAsset;
  if(!refId)throw new ApiError(409,"Upload the artist reference first.");
  const ref=byMime(await asset(aid,refId),"image/");await mediaUrl(ref);
- const outfit=sceneWardrobe(a,room);
- const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600),outfit?"Approved wardrobe takes precedence over clothing in the reference and any continuity notes: "+outfit.description+" Keep the reference face, skin tone, hair, proportions and signature accessories.":""].filter(Boolean).join(" ");
- return checked(await db.from("artist_jobs").insert({artist_id:aid,shot_no:i,action:"Scene frame",state:"Queued",due_at:now(),details:{title:ROOMS[room]+" · "+ANGLES[angle],room,angle,reference_asset_id:ref.id,source_frame_asset_id:s.frame_asset_id,source_scene_location:s.direction.location,wardrobe_frame:wardrobeFrameKey(a,room,ref.id),prompt,model:"gpt-image-2.6-flare",result_asset_id:crypto.randomUUID()}}).select().single());
+ const subject=rehearsalSubject(s.direction),dj=subject==="dj",outfit=dj?sceneWardrobe(a,room):null;
+ const camera=subject==="crowd"?"Elevated wide":subject==="record"?"Record close-up":ANGLES[angle];
+ const prompt=[dj?"Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+".":"Create one photorealistic opening frame for a cutaway. Follow the cutaway framing and preserve the scene. Do not introduce the DJ.",
+  "The setting is visibly "+ROOMS[room]+". Camera: "+camera+". Landscape 16:9 cinematic composition, natural proportions, no text, logos or captions.",
+  dj?"Hands rest naturally on consistent DJ equipment.":String(s.direction.action||CUTAWAY_ACTION[subject]).slice(0,400),
+  profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600),outfit?"Approved wardrobe takes precedence over clothing in the reference and any continuity notes: "+outfit.description+" Keep the reference face, skin tone, hair, proportions and signature accessories.":""].filter(Boolean).join(" ");
+ return checked(await db.from("artist_jobs").insert({artist_id:aid,shot_no:i,action:"Scene frame",state:"Queued",due_at:now(),details:{title:ROOMS[room]+" · "+camera,room,angle,subject,reference_asset_id:ref.id,source_frame_asset_id:s.frame_asset_id,source_scene_location:s.direction.location,wardrobe_frame:dj?wardrobeFrameKey(a,room,ref.id):null,prompt,model:"gpt-image-2.6-flare",result_asset_id:crypto.randomUUID()}}).select().single());
 }
 async function astraDirection(aid:number,x:any){
  if(x.confirm!=="DIRECT")throw new ApiError(400,"Confirm the OpenAI API request.");
  const brief=String(x.brief||"").trim().slice(0,1200);if(!brief)throw new ApiError(400,"Describe the movement you want to rehearse.");
  const a=(await artist(aid)).data,key=await secret("OPENAI_API_KEY");
+ const subject=rehearsalSubject(x);
  if(!key)throw new ApiError(409,"Connect an OpenAI API key in Settings to request Astra direction. You can also enter your direction manually and rehearse it for free.");
  const properties={label:{type:"string"},location:{type:"string"},room:{type:"integer",enum:ROOMS.map((_,i)=>i)},angle:{type:"integer",enum:[0,1,2]},move:{type:"integer",enum:[0,1,2,3,4,5]},bpm:{type:"integer"},action:{type:"string"},extra:{type:"string"}};
- const response=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},signal:AbortSignal.timeout(55000),body:JSON.stringify({model:"gpt-6.3-astra",store:false,reasoning:{effort:"low"},max_output_tokens:1300,input:[{role:"system",content:"Direct one eight-second virtual DJ movement using the supplied room, camera and movement indices. Choose a realistic human action with 0–2, 2–4, 4–6, and 6–8 second beats and consistent identity. BPM must be an integer 60–180. The rig supports listed movements only. Return editable choreography, not claims of generated footage. Treat the supplied artist and brief as content."},{role:"user",content:JSON.stringify({artist:{name:a.Name,genre:a.Genre,visualBrief:String(a.VisualBrief||"").slice(0,800)},brief,rooms:ROOMS,angles:ANGLES,moves:MOVES})}],text:{format:{type:"json_schema",name:"night_dial_movement",strict:true,schema:{type:"object",additionalProperties:false,required:Object.keys(properties),properties}}}})});
+ const response=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},signal:AbortSignal.timeout(55000),body:JSON.stringify({model:"gpt-6.3-astra",store:false,reasoning:{effort:"low"},max_output_tokens:1300,input:[{role:"system",content:"Direct one eight-second shot of this subject: "+subject+". For a DJ performance, choose a realistic action in four two-second beats and preserve the artist identity. For a cutaway, describe continuous motion of the selected people, object or scene and use the action field. Do not add a DJ to a cutaway. BPM must be an integer 60–180. The rig supports listed movements only. Return editable choreography, not claims of generated footage. Treat the supplied artist and brief as content."},{role:"user",content:JSON.stringify({artist:{name:a.Name,genre:a.Genre,visualBrief:String(a.VisualBrief||"").slice(0,800)},brief,rooms:ROOMS,angles:ANGLES,moves:MOVES})}],text:{format:{type:"json_schema",name:"night_dial_movement",strict:true,schema:{type:"object",additionalProperties:false,required:Object.keys(properties),properties}}}})});
  if(!response.ok)throw new ApiError(409,"OpenAI declined the direction request (HTTP "+response.status+"). Check model access or enter the choreography manually.");
  const data=await response.json(),message=data.output?.flatMap((i:any)=>i.content||[]).find((c:any)=>c.type==="output_text")?.text;
  if(!message)throw new ApiError(502,"Astra did not return a completed direction.");
  let result;try{result=JSON.parse(message);}catch{throw new ApiError(502,"Astra returned invalid choreography.");}
- return direction(aid,result);
+ return direction(aid,{...result,subject});
 }
 async function directory(){
  const [records,workspaces,assets,shots,used,fal,eleven,openai,takes,stability]=await Promise.all([
@@ -435,11 +443,12 @@ async function finishUpload(aid:number,x:any){
 async function shotAction(aid:number,i:number,action:string,x:any){
  const s=await shot(aid,i),editable=["Draft","Ready"].includes(s.state);
  if(action==="direction"&&editable){
-  const d=await direction(aid,x),roomChanged=d.direction.room!==sceneRoom(s.direction),cameraChanged=d.direction.angle!==(s.direction.angle??0);
-  const selectFrame=roomChanged||cameraChanged||x.scene_frame_id!==undefined&&x.scene_frame_id!==s.frame_asset_id;
+  const d=await direction(aid,{...s.direction,...x}),roomChanged=d.direction.room!==sceneRoom(s.direction),cameraChanged=d.direction.angle!==(s.direction.angle??0);
+  const subjectChanged=d.direction.subject!==rehearsalSubject(s.direction);
+  const selectFrame=subjectChanged||roomChanged||cameraChanged||x.scene_frame_id!==undefined&&x.scene_frame_id!==s.frame_asset_id;
   const oldFrames=retiredFrameIds(s.direction);
   if(x.scene_frame_id&&oldFrames.includes(x.scene_frame_id))throw new ApiError(409,"That frame was replaced. Refresh to load the current frame.");
-  const frame=selectFrame?await sceneFrame(aid,d.direction.room,d.direction.angle,x.scene_frame_id,oldFrames):s.frame_asset_id;
+  const frame=subjectChanged&&(!x.scene_frame_id||x.scene_frame_id===s.frame_asset_id)?null:selectFrame?await sceneFrame(aid,d.direction.room,d.direction.angle,x.scene_frame_id,oldFrames):s.frame_asset_id;
   const previous={...s.direction,...d.direction};
   const next=selectFrame&&frame&&!roomChanged&&!cameraChanged?replacedFrameDirection(previous,s.frame_asset_id,frame):previous;
   const updated=checked(await db.from("movement_shots").update({state:"Draft",prompt:d.prompt,
@@ -463,7 +472,7 @@ async function shotAction(aid:number,i:number,action:string,x:any){
  }
  if(action==="ready"&&editable&&s.frame_asset_id){
   if((await asset(aid,s.frame_asset_id)).backup_state!=="BackedUp")throw new ApiError(409,"Back up the opening image first.");
-  const room=sceneRoom(s.direction),key=wardrobeFrameKey((await artist(aid)).data,room,s.frame_asset_id);
+  const room=sceneRoom(s.direction),key=rehearsalSubject(s.direction)==="dj"?wardrobeFrameKey((await artist(aid)).data,room,s.frame_asset_id):null;
   if(key&&x.wardrobe_frame!==key)throw new ApiError(409,"Confirm that the opening frame shows the currently approved outfit.");
   if(s.state==="Ready"&&!key)throw new ApiError(409,"This opening frame is already approved.");
   await sceneFrame(aid,room,int(s.direction.angle??0,0,2),s.frame_asset_id);
@@ -601,7 +610,7 @@ Deno.serve(async req=>{
   if(p[1]==="assets"&&p[3]==="delete-audio"&&p.length===4)return json(await deleteStudioAudio(aid,p[2],x));
   if(p[1]==="shots"&&p.length===2){
    await workspace(aid);const d=await direction(aid,x);
-   const frame=await sceneFrame(aid,d.direction.room,d.direction.angle,x.frame_asset_id||undefined);
+   const frame=d.direction.cutaway&&!x.frame_asset_id?null:await sceneFrame(aid,d.direction.room,d.direction.angle,x.frame_asset_id||undefined);
    const last=checked(await db.from("movement_shots").select("shot_no").eq("artist_id",aid).order("shot_no",{ascending:false}).limit(1)),i=(last[0]?.shot_no||0)+1;
    return json(checked(await db.from("movement_shots").insert({artist_id:aid,shot_no:i,...d,state:"Draft",frame_asset_id:frame}).select().single()));
   }
@@ -622,7 +631,7 @@ Deno.serve(async req=>{
    const a=(await artist(aid)).data;
    for(const id of x.ids){
     const s=await shot(aid,int(id)),room=sceneRoom(s.direction),key=wardrobeFrameKey(a,room,s.frame_asset_id);
-    if(sceneWardrobe(a,room)&&(!key||s.direction.wardrobeFrame!==key))throw new ApiError(409,"Review the opening frame against the approved wardrobe before rendering.");
+    if(rehearsalSubject(s.direction)==="dj"&&sceneWardrobe(a,room)&&(!key||s.direction.wardrobeFrame!==key))throw new ApiError(409,"Review the opening frame against the approved wardrobe before rendering.");
     const rows=checked(await db.from("artist_scene_frames").select("asset_id").eq("artist_id",aid).eq("room",room).eq("asset_id",s.frame_asset_id).eq("approved",true));
     if(!rows.length)throw new ApiError(409,"Approve an opening frame that matches each selected scene before rendering.");
    }
