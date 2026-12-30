@@ -3,6 +3,7 @@ import {mountRehearsalEdit} from './rehearsal-edit.js'
 import {rooms,moves,angles} from './shots.js'
 import {ink} from './resident-art.js'
 import {outfits,chicagoRoom,sceneWardrobe,wardrobeFrameKey} from '../supabase/functions/_shared/wardrobe.ts'
+import {inactiveFrameIds,retiredFrameIds} from '../supabase/functions/_shared/scene-frame.ts'
 import {musicMasterSuffix,musicState} from '../supabase/functions/_shared/music-recipe.ts'
 import {musicStudio,mountMusicStudio} from './music-studio.js'
 
@@ -159,7 +160,8 @@ export function mountWorkspace(transport={}){
    return {...d,room:Number.isInteger(d.room)?d.room:oldRoom>=0?oldRoom:artistId()===1?Math.min(11,Math.floor((s.shot_no-1)/3)):0,angle:d.angle??0,move:d.move??5,bpm:d.bpm??120}
  }
  function sceneFrameRows(room,angle){
-   const rows=(detail.scene_frames||[]).filter(r=>r.room===Number(room)&&artistAsset(r.asset_id)?.backup_state==='BackedUp')
+   const retired=new Set([...inactiveFrameIds(detail.shots),...retiredFrameIds(shotRow()?.direction||{})])
+   const rows=(detail.scene_frames||[]).filter(r=>r.room===Number(room)&&!retired.has(r.asset_id)&&artistAsset(r.asset_id)?.backup_state==='BackedUp')
    return rows.sort((a,b)=>Number(b.angle===Number(angle)&&b.approved)-Number(a.angle===Number(angle)&&a.approved)||Number(b.approved)-Number(a.approved)||Number(b.angle===Number(angle))-Number(a.angle===Number(angle)))
  }
  function sceneFrameOptions(room,angle){
@@ -174,7 +176,7 @@ export function mountWorkspace(transport={}){
  function sceneFrameControls(s,d,editable){
    const rows=sceneFrameRows(d.room,d.angle),selected=rows.some(r=>r.asset_id===s.frame_asset_id)?s.frame_asset_id:''
    const pending=sceneFramePending(s.shot_no)
-   return '<fieldset class="scene-continuity" '+(editable?'':'disabled')+'><legend>Scene continuity</legend><div id="sceneFramePicker">'+group('Scene opening frame',select('scene_frame_id',sceneFrameOptions(d.room,d.angle),selected))+'</div><div id="sceneFrameInfo">'+sceneFrameInfo(d.room,d.angle,selected)+'</div><div class="actions">'+button('Edit scene look','scene-profile','small')+button(pending?'Scene frame rendering':outfitFor(d.room)?'Generate frame with outfit':'Generate scene frame','scene-generate','small',directory.openai&&!pending?'':'disabled')+'</div></fieldset>'
+   return '<fieldset class="scene-continuity" '+(editable?'':'disabled')+'><legend>Scene continuity</legend>'+(pending?'<p role="status">Opening frame requested. It will appear here when the backup finishes.</p>':'')+'<div id="sceneFramePicker">'+group('Scene opening frame',select('scene_frame_id',sceneFrameOptions(d.room,d.angle),selected))+'</div><div id="sceneFrameInfo">'+sceneFrameInfo(d.room,d.angle,selected)+'</div><div class="actions">'+button('Edit scene look','scene-profile','small')+button(pending?'Frame request in progress':outfitFor(d.room)?'Generate frame with outfit':'Generate scene frame','scene-generate','small',directory.openai&&!pending?'':'disabled')+'</div></fieldset>'
  }
  function refreshSceneFrame(chooseBest=false){
    const form=$('directionForm');if(!form?.elements.scene_frame_id)return
@@ -233,7 +235,7 @@ export function mountWorkspace(transport={}){
        '<div class="shot-caption"><div class="row"><h3>Shot '+String(s.shot_no).padStart(2,'0')+' · '+e(d.label)+'</h3>'+status(review?'Wardrobe review':s.state)+'</div><p>'+e(d.location)+' · '+e(angles[d.angle])+' · '+e(moves[d.move])+'</p>'+(outfit?'<p>'+e(outfit.name)+(review?' · Review the outfit in the opening frame before rendering.':'')+'</p>':'')+ (video?'<p>Take backup '+status(video.backup_state)+(video.backup_state!=='BackedUp'?button('Retry backup','retry:'+video.id,'small'):'')+'</p>':'')+'<p>'+e(s.issue||'')+'</p><div class="actions" style="margin-top:12px">'+stateActions+'</div></div></div>'+
        '<div class="panel"><div class="row"><h2>Direct the performance</h2>'+status(editable?'Editable':s.state)+'</div>'+(directory.hosted?group('Motion model / workflow',select('motion_model',[['h3-max','fal · H3 Max · $1.28 / take'],['veo-3.1-fast','fal · Veo 3.1 Fast · $0.80 / take'],['astra','GPT-6.3 Astra · direction + 3D rehearsal'],['manual','External generation / import MP4']],motionModel)):'')+'<form id="directionForm">'+directionForm(d,!editable)+(directory.hosted?sceneFrameControls(s,d,editable):'')+'<div class="actions">'+button('Save direction','save-direction','primary',editable?'':'disabled')+(directory.hosted&&motionModel==='astra'?button('Ask Astra','astra-direct','small',editable?'':'disabled'):'')+button('Copy render prompt','copy-prompt','small')+'</div></form><details style="margin-top:12px"><summary>Actual generation prompt</summary><div class="prompt-box" id="promptText">'+e(s.prompt)+'</div></details><p class="storage-notice">The rehearsal controls update the saved render instructions. The 3D figure previews choreography; the opening frame preserves the artist’s identity.</p>'+
        (motionModel==='astra'?'<p class="message">Astra drafts choreography and camera instructions using your connected OpenAI API. You can enter direction manually and use the 3D rehearsal for free. Realistic video takes require a video renderer.</p>':motionModel==='manual'?'<p class="message">Save the frame and copy the prompt for your chosen video generator, then import the eight-second MP4. Use Astra for prompt development and shot direction.</p>':!directory.fal?'<p class="message">'+e(directory.falStatus==='API key rejected'?'fal rejected the saved API key.':directory.falStatus==='Connection check unavailable'?'fal connection could not be verified.':'Connect fal to start paid renders.')+' '+aHref('Settings','#settings','button small')+'</p>':'')+'</div></div>'+takePanel(s)+
-       '<div class="section-title"><div><h2>Select shots</h2><p id="batchCount">'+readySelection.size+' ready selected'+(['manual','astra'].includes(motionModel)?' · rehearsal / import':' · $'+(readySelection.size*motionRate()/100).toFixed(2))+'</p></div><div class="filters">'+(directory.hosted?group('Scene',select('movement_scene',sceneOptions,movementScene))+fillSceneControl():'')+select('filter',['All stages','Draft','Ready','Queued','Rendering','Review','Approved','Check provider'],filter)+button('Select ready','select-ready')+button('Generate selected','generate-batch','primary',readySelection.size&&motionEnabled()?'':'disabled')+'</div></div><div class="shot-grid">'+detail.shots.filter(x=>(filter==='All stages'||x.state===filter||filter==='Approved'&&approvedShot(x.shot_no))&&(movementScene==='all'||direction(x).room===Number(movementScene))).map(x=>'<article class="shot '+(x.shot_no===currentShot?'selected':'')+'"><button class="tile" type="button" data-action="shot:'+x.shot_no+'"><div class="thumb">'+(x.frame_asset_id?image(x.frame_asset_id):'No frame')+'</div><b>'+String(x.shot_no).padStart(2,'0')+' · '+e(x.direction.label)+'</b><small>'+e(x.direction.location||'')+'</small></button><label><input type="checkbox" data-ready="'+x.shot_no+'" '+(readySelection.has(x.shot_no)?'checked':'')+' '+(readyToRender(x)?'':'disabled')+'/> '+status(x.state==='Ready'&&wardrobeReview(x)?'Wardrobe review':x.state)+'</label></article>').join('')+'</div>'+(directory.hosted?'<div class="section-title"><h2>Render queue</h2></div>'+jobsList(detail.jobs.filter(j=>['Movement','Scene frame'].includes(j.action))):'')
+       '<div class="section-title"><div><h2>Select shots</h2><p id="batchCount">'+readySelection.size+' ready selected'+(['manual','astra'].includes(motionModel)?' · rehearsal / import':' · $'+(readySelection.size*motionRate()/100).toFixed(2))+'</p></div><div class="filters">'+(directory.hosted?group('Scene',select('movement_scene',sceneOptions,movementScene))+fillSceneControl():'')+select('filter',['All stages','Draft','Ready','Queued','Rendering','Review','Approved','Check provider'],filter)+button('Select ready','select-ready')+button('Generate selected','generate-batch','primary',readySelection.size&&motionEnabled()?'':'disabled')+'</div></div><div class="shot-grid">'+detail.shots.filter(x=>(filter==='All stages'||x.state===filter||filter==='Approved'&&approvedShot(x.shot_no))&&(movementScene==='all'||direction(x).room===Number(movementScene))).map(x=>'<article class="shot '+(x.shot_no===currentShot?'selected':'')+'"><button class="tile" type="button" data-action="shot:'+x.shot_no+'"><div class="thumb">'+(x.frame_asset_id?image(x.frame_asset_id):'No frame')+'</div><b>'+String(x.shot_no).padStart(2,'0')+' · '+e(x.direction.label)+'</b><small>'+e(x.direction.location||'')+'</small></button><label><input type="checkbox" data-ready="'+x.shot_no+'" '+(readySelection.has(x.shot_no)?'checked':'')+' '+(readyToRender(x)?'':'disabled')+'/> '+status(x.state==='Ready'&&wardrobeReview(x)?'Wardrobe review':x.state)+'</label></article>').join('')+'</div>'+(directory.hosted?'<div class="section-title"><h2>Render queue</h2></div>'+jobsList(detail.jobs.filter(j=>j.action==='Movement'||j.action==='Scene frame'&&!retiredFrameIds(detail.shots.find(s=>s.shot_no===j.shot_no)?.direction||{}).includes(j.result_asset_id))):'')
  }
  function releaseCards(rows){
    return rows.length?'<div class="release-grid">'+rows.map(r=>{
@@ -407,7 +409,8 @@ export function mountWorkspace(transport={}){
      audio.onerror=()=>notify('The rehearsal soundtrack could not load. Refresh the studio and try again.',true)
    }
    updateRehearsalMatch(mix)
-   $('previewLabel').textContent=which==='3d'?(mix?'3D rehearsal · '+mix.recipe.bpm+' BPM':'3D choreography rehearsal'):which==='video'?'Rendered take':dirty&&directory.hosted?'Scene frame · unsaved direction':wardrobeReview(shotRow())?'Opening frame · wardrobe review':'Opening frame'
+   const s=shotRow()
+   $('previewLabel').textContent=which==='3d'?(mix?'3D rehearsal · '+mix.recipe.bpm+' BPM':'3D choreography rehearsal'):which==='video'?'Rendered take':dirty&&directory.hosted?'Scene frame · unsaved direction':sceneFramePending(s.shot_no)?'Opening frame · replacement pending':wardrobeReview(s)?'Opening frame · wardrobe review':'Opening frame'
    if(which==='video')vid.play().catch(()=>{})
    if(which==='3d'){
      try{stage=createStage(canvas);const start=performance.now(),wardrobes=rooms.map((_,room)=>outfitFor(room));function loop(t){
@@ -715,7 +718,9 @@ export function mountWorkspace(transport={}){
      return
    }
    if(action==='save-direction'){
-     const data=Object.fromEntries(new FormData($('directionForm')));view='3d';return shotAction('direction',data)
+     const data=Object.fromEntries(new FormData($('directionForm'))),s=shotRow(),d=direction(s)
+     if(directory.hosted&&Number(data.room)===d.room&&Number(data.angle)===d.angle&&(data.scene_frame_id||null)===(s.frame_asset_id||null))delete data.scene_frame_id
+     return shotAction('direction',data)
    }
    if(action==='copy-prompt'){
      if(dirty)return notify('Save direction before copying the updated prompt.',true)
@@ -724,8 +729,8 @@ export function mountWorkspace(transport={}){
    }
    if(action==='choose-frame'){
      if(dirty)return notify('Save direction before assigning a scene frame.',true)
-     const d=direction(shotRow()),mapped=detail.scene_frames||[]
-     const options=detail.assets.filter(a=>a.mime.startsWith('image/')&&(!directory.hosted||!mapped.some(f=>f.asset_id===a.id)||mapped.some(f=>f.asset_id===a.id&&f.room===d.room))).map(a=>[a.id,a.filename+' · '+a.backup_state])
+     const s=shotRow(),d=direction(s),mapped=detail.scene_frames||[],retired=new Set([...inactiveFrameIds(detail.shots),...retiredFrameIds(s.direction)])
+     const options=detail.assets.filter(a=>a.mime.startsWith('image/')&&!retired.has(a.id)&&(!directory.hosted||!mapped.some(f=>f.asset_id===a.id)||mapped.some(f=>f.asset_id===a.id&&f.room===d.room))).map(a=>[a.id,a.filename+' · '+a.backup_state])
      return modalForm(directory.hosted?'Assign frame · '+rooms[d.room][0]:'Choose opening frame',group('Artist image',select('asset_id',[['','Choose image'],...options],shotRow().frame_asset_id,true))+(directory.hosted?'<p>Confirm that the selected image depicts this scene and preserves the artist’s identity. The frame will need your approval.</p>':''),'Use image',async fd=>{await api('/'+artistId()+'/shots/'+currentShot+'/frame',Object.fromEntries(fd));view='frame';return 'Opening frame saved'})
    }
    if(action==='upload-frame')return dirty?notify('Save the scene selection before uploading its frame.',true):uploadModal('Opening frame',a=>api('/'+artistId()+'/shots/'+currentShot+'/frame',{asset_id:a.id}))

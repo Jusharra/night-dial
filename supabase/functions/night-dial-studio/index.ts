@@ -1,6 +1,7 @@
 import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal,publicReleaseKind,youtubeId} from "../_shared/studio.ts";
 import {cleanCopy,generateCopy} from "../_shared/launch-copy.ts";
 import {outfits,sceneWardrobe,sceneWardrobes,wardrobeFrameKey} from "../_shared/wardrobe.ts";
+import {inactiveFrameIds,replacedFrameDirection,retiredFrameIds} from "../_shared/scene-frame.ts";
 import {isHourMaster,musicMasterSuffix,musicState,readMusicRecipe} from "../_shared/music-recipe.ts";
 import {stableAudioAction,stableAudioCredits,stableAudioModel,stabilityBalance,stabilityKey,StabilityError} from "../_shared/stable-audio.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
@@ -14,14 +15,17 @@ const byMime=(a:any,prefix:string)=>{if(a.deletion_pending)throw new ApiError(40
 const int=(x:any,min=1,max=100000000)=>{const n=Number(x);if(!Number.isInteger(n)||n<min||n>max)throw new ApiError(400,"Invalid numeric selection.");return n;};
 const sceneRoom=(d:any)=>Number.isInteger(d.room)?d.room:Math.max(0,ROOMS.findIndex(r=>r.toLowerCase()===String(d.location).toLowerCase()));
 async function sceneProfile(aid:number,room:number){return checked(await db.from("artist_scene_profiles").select("*").eq("artist_id",aid).eq("room",room).maybeSingle());}
-async function sceneFrame(aid:number,room:number,angle:number,requested:string|null|undefined,existing?:string){
- const rows=checked(await db.from("artist_scene_frames").select("*").eq("artist_id",aid).eq("room",room).order("created_at",{ascending:false}));
+async function sceneFrame(aid:number,room:number,angle:number,requested:string|null|undefined,excluded:string[]=[]){
+ const [frames,shots]=await Promise.all([
+  db.from("artist_scene_frames").select("*").eq("artist_id",aid).eq("room",room).order("created_at",{ascending:false}).then(checked),
+  db.from("movement_shots").select("direction,frame_asset_id").eq("artist_id",aid).then(checked)]);
+ const inactive=inactiveFrameIds(shots);
+ const rows=frames.filter(row=>!excluded.includes(row.asset_id)&&!inactive.has(row.asset_id));
  if(requested!==undefined){
   if(!requested)return null;
   if(!rows.some(r=>r.asset_id===requested))throw new ApiError(400,"Choose a frame assigned to this scene, or upload one.");
   return requested;
  }
- if(existing&&rows.some(r=>r.asset_id===existing&&r.angle===angle))return existing;
  return (rows.find(r=>r.angle===angle&&r.approved)||rows.find(r=>r.approved)||rows.find(r=>r.angle===angle)||rows[0])?.asset_id||null;
 }
 async function registerSceneFrame(aid:number,d:any,id:string,approved=false){
@@ -58,7 +62,8 @@ async function fillSceneShots(aid:number,x:any){
  const used=new Set(existing.map(s=>`${s.direction.angle??0}:${s.direction.move??5}`));
  const options=ANGLES.flatMap((_,index)=>MOVES.map((_,move)=>({angle:(index+move)%ANGLES.length,move}))).filter(({angle,move})=>!used.has(`${angle}:${move}`));
  const bpm=musicState(a.data).approved[0]?.recipe.bpm??120;
- const verifiedFrames=sceneWardrobe(a.data,room)?frames.filter(f=>existing.some(s=>s.frame_asset_id===f.asset_id&&s.direction.wardrobeFrame===wardrobeFrameKey(a.data,room,f.asset_id))):frames;
+ const inactive=inactiveFrameIds(shots),currentFrames=frames.filter(f=>!inactive.has(f.asset_id));
+ const verifiedFrames=sceneWardrobe(a.data,room)?currentFrames.filter(f=>existing.some(s=>s.frame_asset_id===f.asset_id&&s.direction.wardrobeFrame===wardrobeFrameKey(a.data,room,f.asset_id))):currentFrames;
  const drafts=options.slice(0,needed).map(({angle,move},index)=>({
   artist_id:aid,shot_no:(shots[0]?.shot_no??0)+index+1,state:"Draft",
   frame_asset_id:verifiedFrames.find(f=>f.angle===angle)?.asset_id??null,
@@ -74,12 +79,14 @@ async function saveSceneProfile(aid:number,x:any){
  const profile=checked(await db.from("artist_scene_profiles").upsert({artist_id:aid,room,look:String(x.look||"").slice(0,1200),reference_asset_id:reference?.id||null,updated_at:now()},{onConflict:"artist_id,room"}).select().single());
  const drafts=checked(await db.from("movement_shots").select("shot_no,direction,updated_at").eq("artist_id",aid).in("state",["Draft","Ready"]));
  for(const s of drafts.filter(s=>sceneRoom(s.direction)===room)){
-  const d=await direction(aid,{...s.direction,room});checked(await db.from("movement_shots").update({...d,direction:{...d.direction,wardrobeFrame:s.direction.wardrobeFrame},updated_at:now()}).eq("artist_id",aid).eq("shot_no",s.shot_no).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]));
+  const d=await direction(aid,{...s.direction,room});checked(await db.from("movement_shots").update({...d,direction:{...s.direction,...d.direction},updated_at:now()}).eq("artist_id",aid).eq("shot_no",s.shot_no).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]));
  }
  return profile;
 }
 async function queueSceneFrame(aid:number,i:number,x:any){
  const s=await shot(aid,i);if(!["Draft","Ready"].includes(s.state)||x.confirm!=="GENERATE_FRAME")throw new ApiError(409,"Save an editable shot and confirm the image-generation request.");
+ const [pending]=checked(await db.from("artist_jobs").select("id,state").eq("artist_id",aid).eq("shot_no",i).eq("action","Scene frame").in("state",["Queued","Submitting","Rendering","Downloading","Storage required"]).limit(1));
+ if(pending)throw new ApiError(409,"This shot already has a frame request in progress.");
  if(!await secret("OPENAI_API_KEY"))throw new ApiError(409,"Connect OpenAI in Settings first.");
  if(await bytesUsed()+8_000_000>limit)throw new ApiError(409,"Free storage space before generating a scene frame.");
  const a=(await artist(aid)).data,room=sceneRoom(s.direction),angle=int(s.direction.angle??0,0,2),profile=await sceneProfile(aid,room);
@@ -89,7 +96,7 @@ async function queueSceneFrame(aid:number,i:number,x:any){
  const ref=byMime(await asset(aid,refId),"image/");await mediaUrl(ref);
  const outfit=sceneWardrobe(a,room);
  const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600),outfit?"Approved wardrobe takes precedence over clothing in the reference and any continuity notes: "+outfit.description+" Keep the reference face, skin tone, hair, proportions and signature accessories.":""].filter(Boolean).join(" ");
- return checked(await db.from("artist_jobs").insert({artist_id:aid,shot_no:i,action:"Scene frame",state:"Queued",due_at:now(),details:{title:ROOMS[room]+" · "+ANGLES[angle],room,angle,reference_asset_id:ref.id,shot_updated_at:s.updated_at,prompt,model:"gpt-image-2.6-flare",result_asset_id:crypto.randomUUID()}}).select().single());
+ return checked(await db.from("artist_jobs").insert({artist_id:aid,shot_no:i,action:"Scene frame",state:"Queued",due_at:now(),details:{title:ROOMS[room]+" · "+ANGLES[angle],room,angle,reference_asset_id:ref.id,source_frame_asset_id:s.frame_asset_id,source_scene_location:s.direction.location,wardrobe_frame:wardrobeFrameKey(a,room,ref.id),prompt,model:"gpt-image-2.6-flare",result_asset_id:crypto.randomUUID()}}).select().single());
 }
 async function astraDirection(aid:number,x:any){
  if(x.confirm!=="DIRECT")throw new ApiError(400,"Confirm the OpenAI API request.");
@@ -428,10 +435,32 @@ async function finishUpload(aid:number,x:any){
 async function shotAction(aid:number,i:number,action:string,x:any){
  const s=await shot(aid,i),editable=["Draft","Ready"].includes(s.state);
  if(action==="direction"&&editable){
-  const d=await direction(aid,x),frame=await sceneFrame(aid,d.direction.room,d.direction.angle,x.scene_frame_id,s.frame_asset_id);
-  return shotChange(aid,i,"Draft",{...d,frame_asset_id:frame,issue:null});
+  const d=await direction(aid,x),roomChanged=d.direction.room!==sceneRoom(s.direction),cameraChanged=d.direction.angle!==(s.direction.angle??0);
+  const selectFrame=roomChanged||cameraChanged||x.scene_frame_id!==undefined&&x.scene_frame_id!==s.frame_asset_id;
+  const oldFrames=retiredFrameIds(s.direction);
+  if(x.scene_frame_id&&oldFrames.includes(x.scene_frame_id))throw new ApiError(409,"That frame was replaced. Refresh to load the current frame.");
+  const frame=selectFrame?await sceneFrame(aid,d.direction.room,d.direction.angle,x.scene_frame_id,oldFrames):s.frame_asset_id;
+  const previous={...s.direction,...d.direction};
+  const next=selectFrame&&frame&&!roomChanged&&!cameraChanged?replacedFrameDirection(previous,s.frame_asset_id,frame):previous;
+  const updated=checked(await db.from("movement_shots").update({state:"Draft",prompt:d.prompt,
+   direction:{...next,wardrobeFrame:selectFrame?null:s.direction.wardrobeFrame},frame_asset_id:frame,issue:null,updated_at:now()})
+   .eq("artist_id",aid).eq("shot_no",i).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]).select().maybeSingle());
+  if(!updated)throw new ApiError(409,"The shot changed while saving. Refresh to load the current frame.");
+  checked(await db.from("movement_history").insert({artist_id:aid,shot_no:i,action:"Draft",occurred_at:now()}));
+  return updated;
  }
- if(action==="frame"&&editable){const a=byMime(await asset(aid,x.asset_id),"image/");await registerSceneFrame(aid,s.direction,a.id);return shotChange(aid,i,"Draft",{frame_asset_id:a.id,issue:null});}
+ if(action==="frame"&&editable){
+  const a=byMime(await asset(aid,x.asset_id),"image/");
+  const shots=checked(await db.from("movement_shots").select("direction,frame_asset_id").eq("artist_id",aid));
+  if(retiredFrameIds(s.direction).includes(a.id)||inactiveFrameIds(shots).has(a.id))throw new ApiError(409,"That frame was replaced. Choose a current frame.");
+  await registerSceneFrame(aid,s.direction,a.id);
+  const updated=checked(await db.from("movement_shots").update({state:"Draft",frame_asset_id:a.id,
+   direction:replacedFrameDirection(s.direction,s.frame_asset_id,a.id),issue:null,updated_at:now()})
+   .eq("artist_id",aid).eq("shot_no",i).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]).select().maybeSingle());
+  if(!updated)throw new ApiError(409,"The shot changed. Refresh before assigning a frame.");
+  checked(await db.from("movement_history").insert({artist_id:aid,shot_no:i,action:"Draft",occurred_at:now()}));
+  return updated;
+ }
  if(action==="ready"&&editable&&s.frame_asset_id){
   if((await asset(aid,s.frame_asset_id)).backup_state!=="BackedUp")throw new ApiError(409,"Back up the opening image first.");
   const room=sceneRoom(s.direction),key=wardrobeFrameKey((await artist(aid)).data,room,s.frame_asset_id);
@@ -440,7 +469,7 @@ async function shotAction(aid:number,i:number,action:string,x:any){
   await sceneFrame(aid,room,int(s.direction.angle??0,0,2),s.frame_asset_id);
   const d=await direction(aid,{...s.direction,room});
   checked(await db.from("artist_scene_frames").update({approved:true}).eq("artist_id",aid).eq("room",room).eq("asset_id",s.frame_asset_id));
-  const updated=checked(await db.from("movement_shots").update({...d,direction:{...d.direction,wardrobeFrame:key},state:"Ready",issue:null,updated_at:now()}).eq("artist_id",aid).eq("shot_no",i).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]).select().maybeSingle());
+  const updated=checked(await db.from("movement_shots").update({...d,direction:{...s.direction,...d.direction,wardrobeFrame:key},state:"Ready",issue:null,updated_at:now()}).eq("artist_id",aid).eq("shot_no",i).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]).select().maybeSingle());
   if(!updated)throw new ApiError(409,"The shot changed. Refresh and review its opening frame again.");
   checked(await db.from("movement_history").insert({artist_id:aid,shot_no:i,action:"Ready",occurred_at:now(),detail:key?"Opening frame and scene wardrobe approved":null}));
   return updated;

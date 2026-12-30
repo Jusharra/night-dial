@@ -1,6 +1,7 @@
-import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now,requireFal} from "../_shared/studio.ts";
+import {db,checked,json,ApiError,secret,jobChange,shotChange,asset,artist,shot,mediaUrl,backupBytes,bytesUsed,providerUrl,fal,limit,maxFile,now,requireFal} from "../_shared/studio.ts";
 import {readMp4Metadata,verifyDuration} from "../_shared/mp4.ts";
 import {readStableAudio,stableAudioAction,stabilityKey,StabilityError,submitStableAudio} from "../_shared/stable-audio.ts";
+import {canAttachSceneFrame,replacedFrameDirection} from "../_shared/scene-frame.ts";
 const H3="https://queue.fal.run/minimax/h3-max/image-to-video",VEO="https://queue.fal.run/fal-ai/veo3.1/fast/image-to-video",COMPOSE="https://queue.fal.run/fal-ai/ffmpeg-api/compose",SCALE="https://queue.fal.run/fal-ai/workflow-utilities/scale-video";
 const MERGE="https://queue.fal.run/fal-ai/ffmpeg-api/merge-videos",SOUNDTRACK="https://queue.fal.run/fal-ai/ffmpeg-api/merge-audio-video";
 const safeError=(e:any)=>e instanceof ApiError?e.message:"The cloud worker could not complete this step.";
@@ -180,9 +181,20 @@ async function finishSceneFrame(j:any,a:any){
  const d=j.details;
  const existing=checked(await db.from("artist_scene_frames").select("approved").eq("artist_id",j.artist_id).eq("room",d.room).eq("angle",d.angle).eq("asset_id",a.id).maybeSingle());
  if(!existing)checked(await db.from("artist_scene_frames").insert({artist_id:j.artist_id,room:d.room,angle:d.angle,asset_id:a.id,approved:false}));
- const attached=checked(await db.from("movement_shots").update({state:"Draft",frame_asset_id:a.id,issue:null,updated_at:now()}).eq("artist_id",j.artist_id).eq("shot_no",j.shot_no).eq("updated_at",d.shot_updated_at).in("state",["Draft","Ready"]).select("shot_no"));
- if(attached.length)checked(await db.from("movement_history").insert({artist_id:j.artist_id,shot_no:j.shot_no,action:"Draft",occurred_at:now(),detail:"Generated scene frame awaits owner approval"}));
- await jobChange(j.id,"Done",{result_asset_id:a.id,result_message:attached.length?"Scene frame backed up and ready for your approval.":"Scene frame backed up to the scene library. Choose it for your next draft."});
+ let attached=false;
+ for(let attempt=0;attempt<2;attempt++){
+  const [current,owner]=await Promise.all([shot(j.artist_id,j.shot_no),artist(j.artist_id)]);
+  if(current.frame_asset_id===a.id){attached=true;break;}
+  if(!canAttachSceneFrame(j,current,owner.data))break;
+  const saved=checked(await db.from("movement_shots").update({state:"Draft",frame_asset_id:a.id,
+   direction:replacedFrameDirection(current.direction,current.frame_asset_id,a.id),issue:null,updated_at:now()})
+   .eq("artist_id",j.artist_id).eq("shot_no",j.shot_no).eq("updated_at",current.updated_at).in("state",["Draft","Ready"]).select("shot_no"));
+  if(!saved.length)continue;
+  attached=true;
+  checked(await db.from("movement_history").insert({artist_id:j.artist_id,shot_no:j.shot_no,action:"Draft",occurred_at:now(),detail:"Generated scene frame awaits owner approval"}));
+  break;
+ }
+ await jobChange(j.id,"Done",{result_asset_id:a.id,result_message:attached?"New opening frame backed up and ready for review.":"Frame backed up to the scene library because the shot’s visual setup changed."});
 }
 async function produceSceneFrame(j:any){
  const d=j.details,existing=checked(await db.from("artist_assets").select("*").eq("artist_id",j.artist_id).eq("id",d.result_asset_id).maybeSingle());
