@@ -45,10 +45,14 @@ if(!url||!key?.startsWith('sb_publishable_')){
    const audioMime={wav:'audio/wav',mp3:'audio/mpeg'}[extension]
    const mime=audioMime||file.type||({mp4:'video/mp4',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg'}[extension])
    const sha256=await digest(await file.arrayBuffer())
-   const init=await call('/'+aid+'/upload/init',{filename:file.name,bytes:file.size,mime,role})
-   const {error}=await client.storage.from(init.bucket).uploadToSignedUrl(init.key,init.token,file,{contentType:mime})
-   if(error)throw Error(error.message)
-   return call('/'+aid+'/upload/finish',{id:init.id,key:init.key,filename:init.filename,bytes:file.size,mime,role,sha256,shot_no:match?Number(match[2]):null,duration:seconds})
+   const purpose=form.get('purpose')||undefined
+   const init=await call('/'+aid+'/upload/init',{filename:file.name,bytes:file.size,mime,role,sha256,purpose})
+   if(init.duplicate)throw Object.assign(Error(init.message),{code:'DUPLICATE_AUDIO'})
+   if(!init.uploaded){
+     const {error}=await client.storage.from(init.bucket).uploadToSignedUrl(init.key,init.token,file,{contentType:init.mime||mime})
+     if(error&&!(init.reserved&&/already exists|duplicate/i.test(error.message)))throw Error(error.message)
+   }
+   return call('/'+aid+'/upload/finish',{id:init.id,key:init.key,filename:init.filename,bytes:file.size,mime:init.mime||mime,role:init.role||role,sha256,purpose,shot_no:match?Number(match[2]):null,duration:seconds})
  }
  async function api(path,body){return body instanceof FormData?upload(path,body):call(path,body)}
  async function download(id){

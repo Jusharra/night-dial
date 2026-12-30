@@ -314,11 +314,50 @@ async function launchCopy(aid:number,id:number,action:string,x:any){
  let music="";if(audioId&&/^[0-9a-f-]{36}$/.test(audioId))music=(await asset(aid,audioId)).filename;
  return {copy:await generateCopy(model,a.data,r.data,music,String(x.notes||"").slice(0,1000))};
 }
+const musicUploadPrefix="audio-uploads/";
+const studioMasterUpload=(x:any)=>x.purpose==="music-master"&&x.role==="Source"&&x.mime==="audio/mpeg"&&typeof x.filename==="string"&&x.filename.endsWith(musicMasterSuffix);
+const dedupeMusicUpload=(x:any)=>x.mime.startsWith("audio/")&&["Source","Music"].includes(x.role)&&!studioMasterUpload(x);
+
+async function existingMusicUpload(checksum:string){
+ return checked(await db.from("artist_assets").select("*").eq("sha256",checksum).like("mime","audio/%").in("media_role",["Source","Music"])
+  .not("source_path","like","music-library/%")
+  .or("backup_state.eq.BackedUp,deletion_pending.eq.true,source_path.like."+musicUploadPrefix+"%")
+  .order("backup_state").order("deletion_pending").order("created_at").limit(1).maybeSingle());
+}
+async function duplicateMusicUpload(row:any){
+ const name=(await artist(row.artist_id)).data.Name;
+ const message=row.deletion_pending?`“${row.filename}” is being deleted. Finish deleting it before uploading again.`:
+  row.backup_state==="BackedUp"?`Already saved as “${row.filename}” in ${name}’s Music Studio.`:
+  `“${row.filename}” has an unfinished upload in ${name}’s Music Studio. Retry the upload there.`;
+ return {duplicate:true,message};
+}
+async function reserveMusicUpload(aid:number,x:any,filename:string){
+ if(typeof x.sha256!=="string"||!/^[0-9a-f]{64}$/.test(x.sha256))throw new ApiError(400,"Reload Music Studio before uploading audio.");
+ let row=await existingMusicUpload(x.sha256);
+ if(!row){
+  const id=crypto.randomUUID(),key=`artists/${aid}/${id}/${filename}`;
+  if(await bytesUsed()+x.bytes>limit)throw new ApiError(409,"The Free storage allowance is nearly full. Free space or upgrade before uploading.");
+  const result=await db.from("artist_assets").insert({id,artist_id:aid,source_path:musicUploadPrefix+id,filename,mime:x.mime,bytes:x.bytes,sha256:x.sha256,
+   media_role:x.role,backup_state:"Pending",storage_parts:[{bucket:"studio-assets",key,bytes:x.bytes,sha256:x.sha256,mime:x.mime}]}).select().single();
+  if(result.error?.code==="23505")row=await existingMusicUpload(x.sha256);
+  else row=checked(result);
+  if(!row)throw new ApiError(409,"This audio upload just changed. Try again.");
+ }
+ if(row.deletion_pending||row.backup_state!=="Pending"||row.artist_id!==aid||!row.source_path.startsWith(musicUploadPrefix))return duplicateMusicUpload(row);
+ const {key,bucket}=row.storage_parts[0];
+ const exists=await db.storage.from(bucket).exists(key);
+ if(exists.data)return {id:row.id,key,bucket,filename:row.filename,mime:row.mime,role:row.media_role,reserved:true,uploaded:true};
+ if(await bytesUsed()+Number(row.bytes)>limit)throw new ApiError(409,"The Free storage allowance is nearly full. Free space or upgrade before uploading.");
+ const signed=checked(await db.storage.from(bucket).createSignedUploadUrl(key,{upsert:false}));
+ return {id:row.id,key,bucket,token:signed.token,filename:row.filename,mime:row.mime,role:row.media_role,reserved:true};
+}
 async function initUpload(aid:number,x:any){
  await workspace(aid);
  if(!roles.includes(x.role)||!mediaTypes.includes(x.mime)||!Number.isInteger(x.bytes)||x.bytes<1||x.bytes>maxFile)throw new ApiError(400,"Choose a supported media file under 48 MB.");
+ const filename=safeName(String(x.filename));
+ if(dedupeMusicUpload(x))return reserveMusicUpload(aid,x,filename);
  if(await bytesUsed()+x.bytes>limit)throw new ApiError(409,"The Free storage allowance is nearly full. Free space or upgrade before uploading.");
- const id=crypto.randomUUID(),filename=safeName(String(x.filename)),key="artists/"+aid+"/"+id+"/"+filename;
+ const id=crypto.randomUUID(),key="artists/"+aid+"/"+id+"/"+filename;
  const signed=checked(await db.storage.from("studio-assets").createSignedUploadUrl(key,{upsert:false}));
  return {id,key,bucket:"studio-assets",token:signed.token,filename};
 }
@@ -329,9 +368,23 @@ async function finishUpload(aid:number,x:any){
  if(["Reference","Opening frame"].includes(role)&&!mime.startsWith("image/"))throw new ApiError(400,"Select an image.");
  if(["Movement clip","Set","Promo"].includes(role)&&mime!=="video/mp4")throw new ApiError(400,"Select an MP4.");
  if(["Music","Voice"].includes(role)&&!mime.startsWith("audio/"))throw new ApiError(400,"Select audio.");
+ const reserved=dedupeMusicUpload(x);
+ if(reserved){
+  const pending=byMime(await asset(aid,id),"audio/");
+  if(!pending.source_path.startsWith(musicUploadPrefix)||pending.sha256!==sha256||pending.filename!==filename||pending.mime!==mime||
+   Number(pending.bytes)!==bytes||pending.media_role!==role||pending.storage_parts[0]?.key!==key)throw new ApiError(409,"This upload does not match the reserved audio file.");
+  if(pending.backup_state==="BackedUp")return (await assetViews([pending]))[0];
+ }
  const file=checked(await db.storage.from("studio-assets").download(key));
  const buffer=await file.arrayBuffer();
  if(buffer.byteLength!==bytes||await hash(buffer)!==sha256||!mediaMagic(new Uint8Array(buffer),mime))throw new ApiError(422,"Uploaded media failed integrity checks.");
+ if(studioMasterUpload(x)&&!isHourMaster(new Uint8Array(buffer,0,Math.min(buffer.byteLength,52)),bytes))throw new ApiError(422,"This file is not a verified one-hour Music Studio master.");
+ if(reserved){
+  const saved=checked(await db.from("artist_assets").update({backup_state:"BackedUp"}).eq("artist_id",aid).eq("id",id).eq("deletion_pending",false).eq("backup_state","Pending").select().maybeSingle());
+  const row=saved||byMime(await asset(aid,id),"audio/");
+  if(row.backup_state!=="BackedUp")throw new ApiError(409,"The audio upload changed. Try again.");
+  return (await assetViews([row]))[0];
+ }
  const part={bucket:"studio-assets",key,bytes,sha256,mime};
  let row=checked(await db.from("artist_assets").upsert({id,artist_id:aid,source_path:"hosted/"+aid+"/"+id+"/"+filename,filename,mime,bytes,sha256,
   media_role:role,backup_state:"BackedUp",storage_parts:[part]},{onConflict:"id"}).select().single());

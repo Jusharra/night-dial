@@ -128,8 +128,9 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
       return await renderer.preview()
     }finally{renderer?.close();renderer=null}
   }
-  const upload=file=>{
+  const upload=(file,purpose)=>{
     const body=new FormData();body.set('file',file);body.set('role','Source')
+    if(purpose)body.set('purpose',purpose)
     return api(`/${artist.id}/upload`,body)
   }
   const addSource=asset=>{
@@ -236,16 +237,20 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
       if(task==='import'){
         const picker=get('musicFiles'),files=[...picker.files]
         if(!files.length)throw Error('Choose WAV or MP3 audio to upload.')
-        if(files.some(f=>!/^.+\.(wav|mp3)$/i.test(f.name)||f.size<1||f.size>48_000_000))throw Error('Choose WAV or MP3 files up to 48 MB each.')
         picker.value=''
-        let count=0
+        let count=0,duplicates=0
+        const issues=[]
         for(const file of files){
           if(abort.signal.aborted)return
+          if(!/^.+\.(wav|mp3)$/i.test(file.name)||file.size<1||file.size>48_000_000){issues.push(`${file.name}: Choose a WAV or MP3 up to 48 MB.`);continue}
           tell(`Backing up ${file.name}…`)
           try{const asset=await upload(file);addSource(asset);count++}
-          catch(error){throw Error(`${count?`${count} backed up. `:''}${file.name}: ${error.message}`)}
+          catch(error){
+            if(error.code==='DUPLICATE_AUDIO')duplicates++
+            issues.push(`${file.name}: ${error.message}`)
+          }
         }
-        tell(`${count} ${count===1?'source':'sources'} backed up.`)
+        tell([`${count} ${count===1?'source':'sources'} backed up.`,duplicates?`${duplicates} ${duplicates===1?'duplicate':'duplicates'} skipped.`:'',...issues].filter(Boolean).join('\n'))
         if(library?.open)void loadLibrary()
         return
       }
@@ -268,7 +273,7 @@ export function mountMusicStudio(root,{artist,api,mediaUrl,loadAsset,onDirty,onB
           prepared={file:new File([data],`${title||'mix'}${musicMasterSuffix}`,{type:'audio/mpeg'})}
         }
         tell('Backing up the one-hour mix…')
-        prepared.asset??=await upload(prepared.file)
+        prepared.asset??=await upload(prepared.file,'music-master')
         record=await api(`/${artist.id}/music`,{action:'attach',rev:record.rev,asset_id:prepared.asset.id})
         onSaved(record)
         if(!abort.signal.aborted)await refresh('One-hour mix ready for your review.')
