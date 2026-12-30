@@ -69,12 +69,12 @@ export function createStage(canvas,output=null){
  ball(backdrops[2],0xfca364,1.65,1.65,0,.74,.74,.2,true)
  const axis=v(0,1,0)
  function limb(m,a,b){m.position.lerpVectors(a,b,.5);m.scale.y=a.distanceTo(b)/2+.064;m.quaternion.setFromUnitVectors(axis,b.clone().sub(a).normalize())}
- function frame(shot,t){
+ function frame(shot,t,beatTime=t){
    const [, ,type,color]=rooms[shot.room],m=shot.move
    backdrops.forEach((g,i)=>g.visible=i===['city','club','sea'].indexOf(type))
    glow.color.set(color);rim.color.set(color)
    world.background=new T.Color(color).multiplyScalar(.038)
-   const beat=t*Math.PI*2*(shot.bpm||120)/60, amount=Math.min(1,(1-Math.cos(t*Math.PI/2))*.8)
+   const beat=beatTime*Math.PI*2*(shot.bpm||120)/60, amount=Math.min(1,(1-Math.cos(t*Math.PI/2))*.8)
    person.position.x=.065*Math.sin(beat/4)*(m===5?1.9:1)
    person.position.y=.015*Math.sin(beat)
    head.rotation.set(.27+.085*Math.sin(beat)-(m===3?.32*amount:0),.18*Math.sin(beat/5),m===1?-.18*amount:.044*Math.cos(beat/2))

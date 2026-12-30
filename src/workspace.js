@@ -31,7 +31,14 @@ export function mountWorkspace(transport={}){
  const tabs=[['overview','Overview'],['creator','Artist Creator'],['music','Music Studio'],['movement','Movement Studio'],['production','Production'],['publishing','Schedule & Publishing'],['business','Licensing & Revenue']]
  const hasArtistStudios=()=>directory.hosted
  const approvedMixes=()=>hasArtistStudios()?musicState(detail.artist.data).approved:[]
+ const rehearsalMixes=()=>approvedMixes().filter(mix=>artistAsset(mix.assetId)?.backup_state==='BackedUp'&&imgUrl(mix.assetId))
  let closeMusicStudio
+ let rehearsalMixId=null
+ function rehearsalMix(mixes=rehearsalMixes()){
+   if(rehearsalMixId==='')return null
+   const selected=rehearsalMixId??detail.artist.data.RehearsalAudio
+   return mixes.find(mix=>mix.assetId===selected)||mixes[0]||null
+ }
  const chicagoOutfit=()=>chicagoOutfits.find(item=>item.id===detail.artist.data.ChicagoWardrobe)
  const shotRow=()=>detail?.shots.find(s=>s.shot_no===currentShot)
  const artistId=()=>Number(route?.aid)
@@ -84,7 +91,7 @@ export function mountWorkspace(transport={}){
    const p=location.hash.slice(1).split('/')
    return p[0]==='artist'&&Number(p[1])>0?{page:'artist',aid:Number(p[1]),tab:tabs.some(t=>t[0]===p[2])?p[2]:'overview'}:{page:['calendar','business','settings'].includes(p[0])?p[0]:'artists'}
  }
- function stopStage(){cancelAnimationFrame(raf);stage?.dispose?.();stage=null}
+ function stopStage(){cancelAnimationFrame(raf);stage?.dispose?.();stage=null;$('rehearsalAudio')?.pause()}
  function portrait(r,assets=directory?.assets||[]){
    return assets.find(a=>a.id===r.data.PortraitAsset)||assets.find(a=>a.artist_id===r.id&&a.media_role==='Reference')
  }
@@ -98,7 +105,7 @@ export function mountWorkspace(transport={}){
      const [d,w]=await Promise.all([api(''),next.page==='artist'?api('/'+next.aid):Promise.resolve(null)])
      if(serial!==loadSerial)return
      directory=d;detail=w;route=next;updateStorage()
-     if(changed){currentShot=null;view='frame';readySelection.clear();editSelection.clear();filter='All stages';movementScene='all';productionScene='all';currentPlanId=null;motionModel='h3-max'}
+     if(changed){currentShot=null;view='frame';readySelection.clear();editSelection.clear();filter='All stages';movementScene='all';productionScene='all';currentPlanId=null;motionModel='h3-max';rehearsalMixId=null}
      if(currentPlanId&&!currentPlan()){currentPlanId=null;editSelection.clear()}
      if(detail&&!detail.shots.some(s=>s.shot_no===currentShot))currentShot=detail.shots[0]?.shot_no??null
      for(const id of readySelection)if(!detail?.shots.some(s=>s.shot_no===id&&s.state==='Ready')||sceneFramePending(id))readySelection.delete(id)
@@ -191,6 +198,13 @@ export function mountWorkspace(transport={}){
        '<div class="form-grid">'+group('Rehearsal setting',select('room',roomOptions,d.room))+group('Camera',select('angle',angleOptions,d.angle))+group('Motion',select('move',moveOptions,d.move))+field('BPM','bpm',d.bpm,'number')+'</div>'+
        (directory.hosted?'<input name="location" type="hidden" value="'+e(d.location)+'"/>':field('Scene / location in render prompt','location',d.location))+field('Performance notes','action',d.action,'notes')+field('Additional visual instructions','extra',d.extra,'notes')+'</fieldset>'
  }
+ function rehearsalControls(){
+   const mixes=rehearsalMixes()
+   if(!mixes.length)return ''
+   return '<div id="rehearsalSound" class="rehearsal-sound" hidden><div class="actions">'+group('Rehearsal soundtrack',select('rehearsal_mix',[
+     ['', 'Silent rehearsal'],...mixes.map(mix=>[mix.assetId,`${mix.recipe.title} · ${mix.recipe.bpm} BPM`])],rehearsalMix(mixes)?.assetId||''))+
+     '<button type="button" class="small" data-action="match-rehearsal-bpm" id="rehearsalMatch" hidden>Match shot BPM</button></div><audio id="rehearsalAudio" aria-label="Rehearsal soundtrack player" controls preload="none"></audio></div>'
+ }
  function movement(){
    const s=shotRow()
    if(!s)return '<div class="panel"><h2>Build the first movement</h2><p>Set up this artist’s reference image and create a shot. Each workspace has its own independent library.</p><div class="actions" style="margin-top:15px">'+button('+ New shot','new-shot','primary')+button('Upload reference','upload-reference')+'</div></div>'
@@ -205,7 +219,7 @@ export function mountWorkspace(transport={}){
        (s.state==='Queued'?button('Cancel queued','cancel','small'):'')+
        (s.state==='Check provider'?button('Check request','check','small',s.submitted?'':'disabled')+button('Resolve issue','clear','small'):'')
    return '<div class="section-title"><div><h2>Movement library</h2><p>'+detail.shots.length+' shots · '+detail.shots.filter(s=>approvedShot(s.shot_no)).length+' approved takes · '+detail.shots.filter(s=>s.state==='Ready').length+' ready opening frames</p></div>'+button('+ New shot','new-shot','primary')+'</div><div class="shot-editor"><div class="panel"><div class="preview" id="preview">'+(a?image(a.id,'','Opening frame'): '<div class="placeholder">Choose or upload an opening frame</div>')+
-       (video?'<video id="takeVideo" controls playsinline loop hidden preload="metadata" src="'+imgUrl(video.id)+'"></video>':'')+'<canvas id="rehearsalCanvas" hidden></canvas><span class="preview-label" id="previewLabel">Opening frame</span></div><div class="actions preview-controls">'+controls+(a?(transport.download?button('Save image','download:'+a.id,'small'):aHref('Save image',imgUrl(a.id)+'?download=1','button small')):'')+'</div>'+
+       (video?'<video id="takeVideo" controls playsinline loop hidden preload="metadata" src="'+imgUrl(video.id)+'"></video>':'')+'<canvas id="rehearsalCanvas" hidden></canvas><span class="preview-label" id="previewLabel">Opening frame</span></div><div class="actions preview-controls">'+controls+(a?(transport.download?button('Save image','download:'+a.id,'small'):aHref('Save image',imgUrl(a.id)+'?download=1','button small')):'')+'</div>'+rehearsalControls()+
        '<div class="shot-caption"><div class="row"><h3>Shot '+String(s.shot_no).padStart(2,'0')+' · '+e(d.label)+'</h3>'+status(s.state)+'</div><p>'+e(d.location)+' · '+e(angles[d.angle])+' · '+e(moves[d.move])+'</p>'+ (video?'<p>Take backup '+status(video.backup_state)+(video.backup_state!=='BackedUp'?button('Retry backup','retry:'+video.id,'small'):'')+'</p>':'')+'<p>'+e(s.issue||'')+'</p><div class="actions" style="margin-top:12px">'+stateActions+'</div></div></div>'+
        '<div class="panel"><div class="row"><h2>Direct the performance</h2>'+status(editable?'Editable':s.state)+'</div>'+(directory.hosted?group('Motion model / workflow',select('motion_model',[['h3-max','fal · H3 Max · $1.28 / take'],['veo-3.1-fast','fal · Veo 3.1 Fast · $0.80 / take'],['astra','GPT-6.3 Astra · direction + 3D rehearsal'],['manual','External generation / import MP4']],motionModel)):'')+'<form id="directionForm">'+directionForm(d,!editable)+(directory.hosted?sceneFrameControls(s,d,editable):'')+'<div class="actions">'+button('Save direction','save-direction','primary',editable?'':'disabled')+(directory.hosted&&motionModel==='astra'?button('Ask Astra','astra-direct','small',editable?'':'disabled'):'')+button('Copy render prompt','copy-prompt','small')+'</div></form><details style="margin-top:12px"><summary>Actual generation prompt</summary><div class="prompt-box" id="promptText">'+e(s.prompt)+'</div></details><p class="storage-notice">The rehearsal controls update the saved render instructions. The 3D figure previews choreography; the opening frame preserves the artist’s identity.</p>'+
        (motionModel==='astra'?'<p class="message">Astra drafts choreography and camera instructions using your connected OpenAI API. You can enter direction manually and use the 3D rehearsal for free. Realistic video takes require a video renderer.</p>':motionModel==='manual'?'<p class="message">Save the frame and copy the prompt for your chosen video generator, then import the eight-second MP4. Use Astra for prompt development and shot direction.</p>':!directory.fal?'<p class="message">'+e(directory.falStatus==='API key rejected'?'fal rejected the saved API key.':directory.falStatus==='Connection check unavailable'?'fal connection could not be verified.':'Connect fal to start paid renders.')+' '+aHref('Settings','#settings','button small')+'</p>':'')+'</div></div>'+takePanel(s)+
@@ -335,6 +349,7 @@ export function mountWorkspace(transport={}){
        form.addEventListener('input',event=>{dirty=true;const field=event.target.name
          if(field==='room')form.elements.location.value=rooms[Number(form.elements.room.value)][0]
          if(['room','angle','scene_frame_id'].includes(field)&&directory.hosted){refreshSceneFrame(field!=='scene_frame_id');if(view==='video')showPreview('frame')}
+         if(field==='bpm')updateRehearsalMatch(rehearsalMix())
          $('promptText').textContent='Unsaved direction. Save to update the exact generation prompt.'
        })
      }
@@ -360,6 +375,10 @@ export function mountWorkspace(transport={}){
      a.preload='metadata';a.onloadedmetadata=()=>finish(Number.isFinite(a.duration)?null:Error('Soundtrack duration unavailable.'));a.onerror=()=>finish(Error('Soundtrack could not be opened.'));a.src=url
    })
  }
+ function updateRehearsalMatch(mix){
+   const match=$('rehearsalMatch'),bpm=$('directionForm')?.elements.bpm
+   if(match)match.hidden=!mix||!bpm||bpm.matches(':disabled')||Number(bpm.value)===mix.recipe.bpm
+ }
  function showPreview(which){
    const canvas=$('rehearsalCanvas'), vid=$('takeVideo'),pic=document.querySelector('#preview img'),placeholder=document.querySelector('#preview .placeholder')
    if(!canvas)return
@@ -367,12 +386,24 @@ export function mountWorkspace(transport={}){
    view=which;stopStage()
    if(pic)pic.hidden=which!=='frame';if(placeholder)placeholder.hidden=which!=='frame'
    canvas.hidden=which!=='3d';if(vid){vid.hidden=which!=='video';if(which!=='video')vid.pause()}
-   $('previewLabel').textContent=which==='3d'?'3D choreography rehearsal':which==='video'?'Rendered take':dirty&&directory.hosted?'Scene frame · unsaved direction':'Opening frame'
+   const panel=$('rehearsalSound'),audio=$('rehearsalAudio'),mix=which==='3d'&&audio?rehearsalMix():null
+   if(panel)panel.hidden=which!=='3d'
+   if(audio&&which==='3d'){
+     audio.hidden=!mix
+     if(mix&&audio.getAttribute('src')!==imgUrl(mix.assetId))audio.src=imgUrl(mix.assetId)
+     audio.onerror=()=>notify('The rehearsal soundtrack could not load. Refresh the studio and try again.',true)
+   }
+   updateRehearsalMatch(mix)
+   $('previewLabel').textContent=which==='3d'?(mix?'3D rehearsal · '+mix.recipe.bpm+' BPM':'3D choreography rehearsal'):which==='video'?'Rendered take':dirty&&directory.hosted?'Scene frame · unsaved direction':'Opening frame'
    if(which==='video')vid.play().catch(()=>{})
    if(which==='3d'){
      try{stage=createStage(canvas);const start=performance.now();function loop(t){
        const form=$('directionForm');if(!form||!stage)return
-       stage({room:Number(form.elements.room.value),angle:Number(form.elements.angle.value),move:Number(form.elements.move.value),bpm:Number(form.elements.bpm.value)},((t-start)/1000)%8)
+       const bpm=mix?.recipe.bpm??Number(form.elements.bpm.value)
+       const clock=mix?audio.currentTime:(t-start)/1000
+       // The rig's eight-second gestures span four bars. Keep the beat phase on the audio clock across phrase boundaries.
+       const pose=mix?(clock*bpm/120)%8:clock%8
+       stage({room:Number(form.elements.room.value),angle:Number(form.elements.angle.value),move:Number(form.elements.move.value),bpm},pose,mix?clock:pose)
        raf=requestAnimationFrame(loop)
      }raf=requestAnimationFrame(loop)}catch{notify('3D rehearsal requires WebGL support.',true)}
    }
@@ -657,6 +688,11 @@ export function mountWorkspace(transport={}){
      return
    }
    if(action.startsWith('view-'))return showPreview(action.slice(5))
+   if(action==='match-rehearsal-bpm'){
+     const bpm=$('directionForm')?.elements.bpm,mix=rehearsalMix()
+     if(mix&&bpm&&!bpm.matches(':disabled')){bpm.value=mix.recipe.bpm;bpm.dispatchEvent(new Event('input',{bubbles:true}))}
+     return
+   }
    if(action==='save-direction'){
      const data=Object.fromEntries(new FormData($('directionForm')));view='3d';return shotAction('direction',data)
    }
@@ -743,6 +779,7 @@ export function mountWorkspace(transport={}){
    else if(n.dataset.edit){if(n.checked)editSelection.add(Number(n.dataset.edit));else editSelection.delete(Number(n.dataset.edit));dirty=true;updateSelections()}
    else if(n.name==='plan_id')openPlan(n.value)
    else if(n.name==='motion_model'){if(dirty){n.value=motionModel;return notify('Save direction before changing the video model.',true)}motionModel=n.value;paint()}
+   else if(n.name==='rehearsal_mix'){rehearsalMixId=n.value;showPreview('3d')}
    else if(n.name==='filter'){if(dirty){n.value=filter;notify('Save direction before filtering.',true);return}filter=n.value;paint()}
    else if(n.name==='movement_scene'){if(dirty){n.value=movementScene;notify('Save direction before filtering.',true);return}movementScene=n.value;paint()}
    else if(n.name==='production_scene'){productionScene=n.value;document.querySelectorAll('[data-production-room]').forEach(card=>card.hidden=productionScene!=='all'&&card.dataset.productionRoom!==productionScene);updateSelections()}
@@ -754,7 +791,7 @@ export function mountWorkspace(transport={}){
    dirty=false;load(true)
  })
  setInterval(async()=>{
-   if(working||dirty||modal.open||route?.page!=='artist'||route?.tab==='music'||!detail)return
+   if(working||dirty||modal.open||route?.page!=='artist'||route?.tab==='music'||!detail||$('rehearsalAudio')?.paused===false)return
    try{
      const next=await api('/'+route.aid)
      const prev=JSON.stringify([detail.shots.map(s=>[s.shot_no,s.state,s.video_asset_id,s.issue]),detail.jobs.map(j=>[j.id,j.state,j.result_asset_id])])
