@@ -1,4 +1,5 @@
 import plan from "./sol-plan.json"
+import {djMoves} from "../supabase/functions/_shared/dj-moves.ts"
 export const rooms=[
  ['Tokyo loft','Amber window light','city',0xff8641],
  ['Bangkok roof','Rose skyline','city',0xff6287],
@@ -13,7 +14,7 @@ export const rooms=[
  ['Island terrace','Sunset over water','sea',0xfd8378],
  ['After-hours club','Ultraviolet arches','club',0xb28aff]
 ]
-export const moves=['Turn EQ knob','Cue headphones','Ride fader','Greet the room','Tap cue pad','Sway and nod']
+export const moves=djMoves.map(move=>move.label)
 export const angles=['Front wide','Side portrait','Mixer detail']
 export const seconds=3600
 export const clock=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t%60)).padStart(2,'0')
@@ -22,7 +23,7 @@ export function library(){
 }
 export function prompt(shot){
  const [name,light]=rooms[shot.room]
- const action=['Pinch the EQ knob between thumb and forefinger, rotate clockwise and release','Press one headphone cup to her ear, tilt her head and listen','Slide the channel fader steadily toward the second deck','Glance up with a small smile, lift a relaxed hand and wave once','Press the lit cue pad with her index finger, then lift it','Shift her weight gently side to side, nodding on the downbeat'][shot.move]
+ const action=['Pinch the EQ knob between thumb and forefinger, rotate clockwise and release','Press one headphone cup to her ear, tilt her head and listen','Slide the channel fader steadily toward the second deck','Glance up with a small smile, lift a relaxed hand and wave once','Press the lit cue pad with her index finger, then lift it','Shift her weight gently side to side, nodding on the downbeat'][shot.move]??(djMoves[shot.move]??djMoves[5]).prompt
  return ['Eight-second uninterrupted 16:9 cinematic live-action take. Use sol.png as the identity reference. Sol Vale, same face, natural dark curls, ivory headphones, silver hoops and burnt-orange jacket.',name+'. '+light+'.',angles[shot.angle]+'.',action+'. Natural breathing, anatomically correct fingers, grounded contact with the controller. Deep house, 120 BPM. Begin and end in a relaxed mixing stance. No titles, logos or cuts.',shot.notes].join(' ').trim()
 }
 export function timeline(shots){

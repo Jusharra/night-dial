@@ -25,7 +25,12 @@ MOVES = ['Turn the EQ knob with thumb and forefinger, then release',
          'Slide the channel fader smoothly toward the second deck',
          'Greet the room with a relaxed one-handed wave and return to the mixer',
          'Tap a cue pad with one finger, then lift the hand',
-         'Sway gently from side to side and nod to the beat']
+         'Sway gently from side to side and nod to the beat',
+         'Use the left hand for one slow filter sweep while the right hand rests near the faders',
+         'Reach toward both decks, adjust the left deck first, then make a separate adjustment with the right hand',
+         'Nudge the jog wheel rim forward in one short arc, then lift away',
+         'Lift both hands to chest height, clap once on the downbeat, and return to the mixer',
+         'Raise both hands above shoulder height in a brief cue, then lower them back to the decks']
 KINDS = {'Artists', 'Releases', 'Events', 'Distribution', 'Licenses', 'Income', 'Contacts'}
 MEDIA_ROLES = {'Reference', 'Opening frame', 'Movement clip', 'Music', 'Set', 'Promo', 'Voice', 'Source'}
 

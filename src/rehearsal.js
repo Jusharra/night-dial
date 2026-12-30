@@ -165,6 +165,9 @@ export function createStage(canvas,output=null){
    eyes.forEach(e=>e.scale.y=t%3.6<.11?.002:.014)
    const smooth=x=>{const a=Math.max(0,Math.min(1,x));return a*a*(3-2*a)}
    const travel=t<4?smooth((t-2)/2):t<6?1-.5*smooth((t-4)/2):.5*(1-smooth((t-6)/2))
+   const reach=smooth((t-.6)/.8)*(1-smooth((t-5.7)/.85))
+   const touch=smooth(1-Math.abs(t-2.5)/.25)
+   const clap=smooth(1-Math.abs(t-3)/.6)
    slider.position.z=.17+(m===2?.1*travel:0)
    for(const {s,palm,upper,lower} of arms){
      const shoulder=v(s*.36,1.27,0).add(person.position)
@@ -175,7 +178,31 @@ export function createStage(canvas,output=null){
        if(m===1)hand.lerp(v(.37,1.73,.10).add(person.position),amount)
        if(m===2)hand.set(.115,.84,.63+slider.position.z)
        if(m===3){hand.lerp(v(.74+.085*Math.sin(beat),1.92,.37),amount);palm.rotation.x=-1.5*amount}
-       if(m===4)hand.set(.52,.83+.045*Math.cos(beat),.865)
+       if(m===4)hand.lerp(v(.52,.98-.15*touch,.96),reach)
+     }
+     if(m===6&&s===-1){
+       hand.lerp(v(-.23,.87,.485),reach)
+       palm.rotation.y=reach*(-.75+1.5*smooth((t-1.5)/3.7))
+     }
+     if(m===7){
+       const change=t-(s===1?1.3:0)
+       const adjust=smooth((change-.6)/.8)*(1-smooth((change-4.3)/.85))
+       hand.lerp(v(s*.71,.87,.64+.1*smooth((change-1.75)/1.2)),adjust)
+       palm.rotation.y=s*.5*adjust
+     }
+     if(m===8&&s===1){
+       const arc=-.26+.83*smooth((t-2.1)/.6)
+       hand.lerp(v(.68+.21*Math.sin(arc),.855,.63+.21*Math.cos(arc)),reach)
+       palm.rotation.y=arc*reach
+     }
+     if(m===9){
+       hand.lerp(v(s*(.36-.295*clap),1.31,.37).add(person.position),reach)
+       palm.rotation.z=s*1.37*reach
+     }
+     if(m===10){
+       hand.lerp(v(s*.62,1.96+.05*Math.sin(beat),.18).add(person.position),reach)
+       palm.rotation.x=-1.1*reach
+       palm.rotation.z=s*.33*reach
      }
      palm.position.copy(hand)
      const line=hand.clone().sub(shoulder),len=line.length();line.normalize()
