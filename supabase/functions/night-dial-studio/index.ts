@@ -1,11 +1,12 @@
 import {db,checked,owner,json,cors,ApiError,workspace,artist,asset,shot,shotChange,jobChange,now,secret,setSecret,assetViews,bytesUsed,limit,maxFile,safeName,hash,mediaMagic,mediaUrl,falConnection,requireFal,publicReleaseKind,youtubeId} from "../_shared/studio.ts";
 import {cleanCopy,generateCopy} from "../_shared/launch-copy.ts";
-import {chicagoOutfits,chicagoRoom} from "../_shared/wardrobe.ts";
+import {outfits,sceneWardrobe,sceneWardrobes,wardrobeFrameKey} from "../_shared/wardrobe.ts";
 import {isHourMaster,musicMasterSuffix,musicState,readMusicRecipe} from "../_shared/music-recipe.ts";
 import {stableAudioAction,stableAudioCredits,stableAudioModel,stabilityBalance,stabilityKey,StabilityError} from "../_shared/stable-audio.ts";
 const ROOMS=["Tokyo loft","Bangkok rooftop","Seoul lounge","Chicago warehouse","Bali shore","Atlanta listening room","Osaka record shop","Paris café","Mediterranean deck","Downtown loft","Island terrace","After-hours club"];
 const ANGLES=["Front wide","Side portrait","Mixer detail"];
 const MOVES=["Turn the EQ knob with thumb and forefinger, then release","Hold one headphone cup against the ear and nod","Slide the channel fader smoothly","Greet the room with a relaxed wave and return to the mixer","Tap a cue pad with one finger, then lift the hand","Sway gently and nod to the beat"];
+const MOVE_LABELS=["EQ turn","Headphone cue","Fader ride","Crowd greeting","Cue pad","Beat sway"];
 const kinds=["Artists","Releases","Events","Distribution","Licenses","Income","Contacts"];
 const roles=["Reference","Opening frame","Movement clip","Music","Set","Promo","Voice","Source"];
 const mediaTypes=["image/png","image/jpeg","video/mp4","audio/mpeg","audio/wav","audio/x-wav"];
@@ -31,15 +32,41 @@ async function registerSceneFrame(aid:number,d:any,id:string,approved=false){
  const existing=checked(await db.from("artist_scene_frames").select("approved").eq("artist_id",aid).eq("room",room).eq("angle",angle).eq("asset_id",id).maybeSingle());
  checked(await db.from("artist_scene_frames").upsert({artist_id:aid,room,angle,asset_id:id,approved:approved||!!existing?.approved},{onConflict:"artist_id,room,angle,asset_id"}));
 }
-async function direction(aid:number,b:any){
- const a=(await artist(aid)).data,room=int(b.room??0,0,11),angle=int(b.angle??0,0,2),move=int(b.move??5,0,5),bpm=int(b.bpm??120,60,180);
- const profile=await sceneProfile(aid,room);
+function describeDirection(a:any,b:any,profile:any){
+ const room=int(b.room??0,0,11),angle=int(b.angle??0,0,2),move=int(b.move??5,0,5),bpm=int(b.bpm??120,60,180);
+ const outfit=sceneWardrobe(a,room);
  const d={label:String(b.label||"New movement").slice(0,100),location:ROOMS[room],
   room,angle,move,bpm,action:String(b.action||"").slice(0,600),extra:String(b.extra||"").slice(0,600)};
  const prompt=["Eight-second cinematic 16:9 take of "+a.Name+". Preserve the attached reference identity, face, hair, wardrobe, and equipment.",
   "Setting: "+d.location+". Camera: "+ANGLES[angle]+".","Performance at "+bpm+" BPM ("+a.Genre+"): "+MOVES[move]+".",
-  "Natural full-body rhythm, realistic hand contact, stable anatomy and equipment. No dialogue, titles, logos or cuts.",profile?.look?"Scene continuity: "+profile.look.slice(0,400):"",d.action,d.extra].filter(Boolean).join(" ").slice(0,1800);
+  "Natural full-body rhythm, realistic hand contact, stable anatomy and equipment. No dialogue, titles, logos or cuts.",outfit?"Approved wardrobe: "+outfit.description:"",profile?.look?"Scene continuity: "+profile.look.slice(0,300):"",d.action,d.extra].filter(Boolean).join(" ").slice(0,1800);
  return {direction:d,prompt};
+}
+async function direction(aid:number,b:any){
+ const room=int(b.room??0,0,ROOMS.length-1);
+ const [record,profile]=await Promise.all([artist(aid),sceneProfile(aid,room)]);
+ return describeDirection(record.data,b,profile);
+}
+async function fillSceneShots(aid:number,x:any){
+ const room=int(x.room,0,ROOMS.length-1);
+ const [a,shots,frames,profile]=await Promise.all([artist(aid),
+  db.from("movement_shots").select("shot_no,direction,frame_asset_id").eq("artist_id",aid).order("shot_no",{ascending:false}).then(checked),
+  db.from("artist_scene_frames").select("angle,asset_id").eq("artist_id",aid).eq("room",room).eq("approved",true).order("created_at",{ascending:false}).then(checked),
+  sceneProfile(aid,room)]);
+ const existing=shots.filter(s=>sceneRoom(s.direction)===room);
+ const needed=12-existing.length;if(needed<=0)return {added:0};
+ const used=new Set(existing.map(s=>`${s.direction.angle??0}:${s.direction.move??5}`));
+ const options=ANGLES.flatMap((_,index)=>MOVES.map((_,move)=>({angle:(index+move)%ANGLES.length,move}))).filter(({angle,move})=>!used.has(`${angle}:${move}`));
+ const bpm=musicState(a.data).approved[0]?.recipe.bpm??120;
+ const verifiedFrames=sceneWardrobe(a.data,room)?frames.filter(f=>existing.some(s=>s.frame_asset_id===f.asset_id&&s.direction.wardrobeFrame===wardrobeFrameKey(a.data,room,f.asset_id))):frames;
+ const drafts=options.slice(0,needed).map(({angle,move},index)=>({
+  artist_id:aid,shot_no:(shots[0]?.shot_no??0)+index+1,state:"Draft",
+  frame_asset_id:verifiedFrames.find(f=>f.angle===angle)?.asset_id??null,
+  ...describeDirection(a.data,{room,angle,move,bpm,label:MOVE_LABELS[move]+" · "+ANGLES[angle]},profile)
+ }));
+ const saved=await db.from("movement_shots").insert(drafts).select("shot_no");
+ if(saved.error?.code==="23505")throw new ApiError(409,"The shot library changed. Refresh before adding more drafts.");
+ return {added:checked(saved).length};
 }
 async function saveSceneProfile(aid:number,x:any){
  await workspace(aid);const room=int(x.room,0,11),reference=x.reference_asset_id?byMime(await asset(aid,x.reference_asset_id),"image/"):null;
@@ -47,7 +74,7 @@ async function saveSceneProfile(aid:number,x:any){
  const profile=checked(await db.from("artist_scene_profiles").upsert({artist_id:aid,room,look:String(x.look||"").slice(0,1200),reference_asset_id:reference?.id||null,updated_at:now()},{onConflict:"artist_id,room"}).select().single());
  const drafts=checked(await db.from("movement_shots").select("shot_no,direction,updated_at").eq("artist_id",aid).in("state",["Draft","Ready"]));
  for(const s of drafts.filter(s=>sceneRoom(s.direction)===room)){
-  const d=await direction(aid,{...s.direction,room});checked(await db.from("movement_shots").update({...d,updated_at:now()}).eq("artist_id",aid).eq("shot_no",s.shot_no).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]));
+  const d=await direction(aid,{...s.direction,room});checked(await db.from("movement_shots").update({...d,direction:{...d.direction,wardrobeFrame:s.direction.wardrobeFrame},updated_at:now()}).eq("artist_id",aid).eq("shot_no",s.shot_no).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]));
  }
  return profile;
 }
@@ -60,8 +87,8 @@ async function queueSceneFrame(aid:number,i:number,x:any){
  const refId=x.reference_asset_id||profile?.reference_asset_id||a.PortraitAsset||fallback[0]?.id||a.CharacterSheetAsset;
  if(!refId)throw new ApiError(409,"Upload the artist reference first.");
  const ref=byMime(await asset(aid,refId),"image/");await mediaUrl(ref);
- const outfit=room===chicagoRoom?chicagoOutfits.find(item=>item.id===a.ChicagoWardrobe):undefined;
- const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600),outfit?"Approved Chicago Warehouse wardrobe takes precedence over clothing in the reference: "+outfit.description+" Keep the reference face, skin tone, hair, proportions and signature accessories.":""].filter(Boolean).join(" ");
+ const outfit=sceneWardrobe(a,room);
+ const prompt=["Create one still opening frame for a photorealistic virtual DJ performance. Preserve exactly the identity, face, hairstyle and distinctive details of the reference artist "+a.Name+". The setting is visibly "+ROOMS[room]+". Camera: "+ANGLES[angle]+". Landscape 16:9 cinematic composition, anatomically natural hands resting on consistent DJ equipment, plausible human proportions, no text, logos or captions.",profile?.look?"Scene continuity: "+profile.look:"",String(x.notes||"").slice(0,600),outfit?"Approved wardrobe takes precedence over clothing in the reference and any continuity notes: "+outfit.description+" Keep the reference face, skin tone, hair, proportions and signature accessories.":""].filter(Boolean).join(" ");
  return checked(await db.from("artist_jobs").insert({artist_id:aid,shot_no:i,action:"Scene frame",state:"Queued",due_at:now(),details:{title:ROOMS[room]+" · "+ANGLES[angle],room,angle,reference_asset_id:ref.id,shot_updated_at:s.updated_at,prompt,model:"gpt-image-2.6-flare",result_asset_id:crypto.randomUUID()}}).select().single());
 }
 async function astraDirection(aid:number,x:any){
@@ -111,7 +138,7 @@ async function saveRecord(x:any){
  delete data.WebsitePublished;delete data.WebsitePublishedAt;
  if(kind==="Releases")for(const key of ["YouTubeId","YouTubeUrl","PremiereAt","LaunchCopy","CopyModel","PlanShots","PlanAudio","PlanRenderer","PlanQueued","MasterReady"])delete data[key];
  if(kind==="Artists"){
-  for(const key of ["ChicagoWardrobe","ChicagoWardrobeApprovedAt","CharacterSheetAsset","WardrobeBoardAsset","MusicStudio"])delete data[key];
+  for(const key of ["ChicagoWardrobe","ChicagoWardrobeApprovedAt","SceneWardrobes","CharacterSheetAsset","WardrobeBoardAsset","MusicStudio"])delete data[key];
   if(!data.Name?.trim()||!data.Genre?.trim()||(id&&id!==aid))throw new ApiError(400,"Artist name and musical style are required.");
   for(const [field,prefix] of [["PortraitAsset","image/"],["RehearsalAudio","audio/"]])if(data[field]&&id)byMime(await asset(aid,data[field]),prefix);
  }else if(aid){await workspace(aid);data.Artist=String(aid);}else if(!["Contacts","Income"].includes(kind))throw new ApiError(400,"Choose an artist.");
@@ -147,10 +174,12 @@ async function updateCreator(aid:number,rev:number,changes:(record:any)=>Record<
  return updated;
 }
 async function approveWardrobe(aid:number,x:any){
- if(x.confirm!=="APPROVE_WARDROBE")throw new ApiError(400,"Confirm the Chicago Warehouse outfit.");
- const outfit=chicagoOutfits.find(item=>item.id===x.outfit);
- if(!outfit)throw new ApiError(400,"Choose a Chicago Warehouse outfit.");
- return updateCreator(aid,int(x.rev),r=>r.data.ChicagoWardrobe===outfit.id?{}:{ChicagoWardrobe:outfit.id,ChicagoWardrobeApprovedAt:now()});
+ if(x.confirm!=="APPROVE_WARDROBE")throw new ApiError(400,"Confirm the scene outfit.");
+ const room=int(x.room,0,ROOMS.length-1),outfit=outfits.find(item=>item.id===x.outfit);
+ if(!outfit)throw new ApiError(400,"Choose an outfit for this scene.");
+ return updateCreator(aid,int(x.rev),r=>sceneWardrobe(r.data,room)?.id===outfit.id?{}:{
+  SceneWardrobes:JSON.stringify({...sceneWardrobes(r.data),[room]:{id:outfit.id,approvedAt:now()}})
+ });
 }
 async function saveCreatorImage(aid:number,x:any){
  const fields={portrait:"PortraitAsset",sheet:"CharacterSheetAsset",board:"WardrobeBoardAsset"} as const;
@@ -403,11 +432,18 @@ async function shotAction(aid:number,i:number,action:string,x:any){
   return shotChange(aid,i,"Draft",{...d,frame_asset_id:frame,issue:null});
  }
  if(action==="frame"&&editable){const a=byMime(await asset(aid,x.asset_id),"image/");await registerSceneFrame(aid,s.direction,a.id);return shotChange(aid,i,"Draft",{frame_asset_id:a.id,issue:null});}
- if(action==="ready"&&s.state==="Draft"&&s.frame_asset_id){
+ if(action==="ready"&&editable&&s.frame_asset_id){
   if((await asset(aid,s.frame_asset_id)).backup_state!=="BackedUp")throw new ApiError(409,"Back up the opening image first.");
-  await sceneFrame(aid,sceneRoom(s.direction),int(s.direction.angle??0,0,2),s.frame_asset_id);
-  checked(await db.from("artist_scene_frames").update({approved:true}).eq("artist_id",aid).eq("room",sceneRoom(s.direction)).eq("asset_id",s.frame_asset_id));
-  return shotChange(aid,i,"Ready",{issue:null});
+  const room=sceneRoom(s.direction),key=wardrobeFrameKey((await artist(aid)).data,room,s.frame_asset_id);
+  if(key&&x.wardrobe_frame!==key)throw new ApiError(409,"Confirm that the opening frame shows the currently approved outfit.");
+  if(s.state==="Ready"&&!key)throw new ApiError(409,"This opening frame is already approved.");
+  await sceneFrame(aid,room,int(s.direction.angle??0,0,2),s.frame_asset_id);
+  const d=await direction(aid,{...s.direction,room});
+  checked(await db.from("artist_scene_frames").update({approved:true}).eq("artist_id",aid).eq("room",room).eq("asset_id",s.frame_asset_id));
+  const updated=checked(await db.from("movement_shots").update({...d,direction:{...d.direction,wardrobeFrame:key},state:"Ready",issue:null,updated_at:now()}).eq("artist_id",aid).eq("shot_no",i).eq("updated_at",s.updated_at).in("state",["Draft","Ready"]).select().maybeSingle());
+  if(!updated)throw new ApiError(409,"The shot changed. Refresh and review its opening frame again.");
+  checked(await db.from("movement_history").insert({artist_id:aid,shot_no:i,action:"Ready",occurred_at:now(),detail:key?"Opening frame and scene wardrobe approved":null}));
+  return updated;
  }
  if(action==="approve"&&s.state==="Review"&&s.video_asset_id){
   return checked(await db.rpc("choose_movement_take",{p_artist:aid,p_shot:i,p_asset:s.video_asset_id}));
@@ -540,6 +576,7 @@ Deno.serve(async req=>{
    const last=checked(await db.from("movement_shots").select("shot_no").eq("artist_id",aid).order("shot_no",{ascending:false}).limit(1)),i=(last[0]?.shot_no||0)+1;
    return json(checked(await db.from("movement_shots").insert({artist_id:aid,shot_no:i,...d,state:"Draft",frame_asset_id:frame}).select().single()));
   }
+  if(p[1]==="shots"&&p[2]==="fill-scene"&&p.length===3)return json(await fillSceneShots(aid,x));
   if(p[1]==="shots"&&p.length===4)return json(await shotAction(aid,int(p[2]),p[3],x));
   if(p[1]==="shots"&&p[3]==="takes"&&p.length===6)return json(await takeAction(aid,int(p[2]),p[4],p[5],x));
   if(p[1]==="scene-profile")return json(await saveSceneProfile(aid,x));
@@ -553,7 +590,13 @@ Deno.serve(async req=>{
    const model=x.model||"h3-max",rate=model==="h3-max"?128:model==="veo-3.1-fast"?80:0;
    if(!rate||x.confirm!=="GENERATE"||!Array.isArray(x.ids)||!x.ids.length||x.cents!==x.ids.length*rate)throw new ApiError(400,"Confirm the selected paid render estimate.");
    const pending=checked(await db.from("artist_jobs").select("id").eq("artist_id",aid).eq("action","Scene frame").in("shot_no",x.ids).in("state",["Queued","Submitting","Rendering","Downloading","Storage required"]).limit(1));if(pending.length)throw new ApiError(409,"Wait for the selected scene frame to finish and approve it before rendering.");
-   for(const id of x.ids){const s=await shot(aid,int(id));const rows=checked(await db.from("artist_scene_frames").select("asset_id").eq("artist_id",aid).eq("room",sceneRoom(s.direction)).eq("asset_id",s.frame_asset_id).eq("approved",true));if(!rows.length)throw new ApiError(409,"Approve an opening frame that matches each selected scene before rendering.");}
+   const a=(await artist(aid)).data;
+   for(const id of x.ids){
+    const s=await shot(aid,int(id)),room=sceneRoom(s.direction),key=wardrobeFrameKey(a,room,s.frame_asset_id);
+    if(sceneWardrobe(a,room)&&(!key||s.direction.wardrobeFrame!==key))throw new ApiError(409,"Review the opening frame against the approved wardrobe before rendering.");
+    const rows=checked(await db.from("artist_scene_frames").select("asset_id").eq("artist_id",aid).eq("room",room).eq("asset_id",s.frame_asset_id).eq("approved",true));
+    if(!rows.length)throw new ApiError(409,"Approve an opening frame that matches each selected scene before rendering.");
+   }
    await requireFal(await secret("FAL_KEY"));
    return json({queued:checked(await db.rpc("queue_workspace_renders",{p_artist:aid,p_shots:x.ids,p_cents:x.cents,p_model:model}))});
   }

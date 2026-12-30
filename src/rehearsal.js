@@ -20,8 +20,9 @@ export function createStage(canvas,output=null){
  const light=new T.DirectionalLight(0xffdec8,2.4);light.position.set(-2,4,4);world.add(light)
  const rim=new T.PointLight(0xff8237,24);rim.position.set(1,2,-1);world.add(rim)
  const person=group(world,0,0,0),head=group(person,0,1.73,0)
- ball(person,orange,0,1.02,0,.47,.55,.26)
- ball(person,dark,0,1.09,.11,.25,.42,.19)
+ const jacket=ball(person,orange,0,1.02,0,.47,.55,.26).material
+ const undershirt=ball(person,dark,0,1.09,.11,.25,.42,.19)
+ undershirt.material=undershirt.material.clone()
  ball(person,skin,0,1.43,0,.118,.2,.11)
  ball(head,skin,0,0,.065,.247,.324,.262)
  ball(head,skin,0,-.066,.32,.045,.045,.042)
@@ -71,6 +72,8 @@ export function createStage(canvas,output=null){
  function limb(m,a,b){m.position.lerpVectors(a,b,.5);m.scale.y=a.distanceTo(b)/2+.064;m.quaternion.setFromUnitVectors(axis,b.clone().sub(a).normalize())}
  function frame(shot,t,beatTime=t){
    const [, ,type,color]=rooms[shot.room],m=shot.move
+   jacket.color.setHex(shot.wardrobe?.jacket??orange)
+   undershirt.material.color.setHex(shot.wardrobe?.top??dark)
    backdrops.forEach((g,i)=>g.visible=i===['city','club','sea'].indexOf(type))
    glow.color.set(color);rim.color.set(color)
    world.background=new T.Color(color).multiplyScalar(.038)
