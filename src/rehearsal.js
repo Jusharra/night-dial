@@ -166,8 +166,8 @@ export function createStage(canvas,output=null){
    const smooth=x=>{const a=Math.max(0,Math.min(1,x));return a*a*(3-2*a)}
    const travel=t<4?smooth((t-2)/2):t<6?1-.5*smooth((t-4)/2):.5*(1-smooth((t-6)/2))
    const reach=smooth((t-.6)/.8)*(1-smooth((t-5.7)/.85))
-   const touch=smooth(1-Math.abs(t-2.5)/.25)
-   const clap=smooth(1-Math.abs(t-3)/.6)
+   const touch=smooth(1-Math.abs(t-2)/.25)
+   const clap=smooth(1-Math.abs(t-4)/.6)
    slider.position.z=.17+(m===2?.1*travel:0)
    for(const {s,palm,upper,lower} of arms){
      const shoulder=v(s*.36,1.27,0).add(person.position)
